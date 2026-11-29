@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vyrwu/atelier/internal/core"
 	"github.com/vyrwu/atelier/internal/forge"
@@ -94,9 +95,12 @@ func savePR(slug string, pr core.PR) error {
 	})
 }
 
-// prGroup is a repo section in the PR view.
+// prGroup is a repo section in the PR view. prs is every PR of the repo that
+// matches the filter — what the header counts, shown or not — and entries the
+// rows actually listed.
 type prGroup struct {
 	repo    string
+	prs     []core.PR
 	entries []prEntry
 }
 
@@ -261,7 +265,8 @@ func newestIn(prs []core.PR) time.Time {
 }
 
 // visiblePRs applies the filter and groups the current space's PRs by repo, repo
-// sections and entries newest-first by PR creation time.
+// sections and entries newest-first by PR creation time. With M-A on, only
+// open and draft PRs are listed, and a repo with none of those is left out.
 func (m Model) visiblePRs() []prGroup {
 	if m.curWS == nil {
 		return nil
@@ -280,7 +285,14 @@ func (m Model) visiblePRs() []prGroup {
 	}
 	groups := make([]prGroup, 0, len(order))
 	for _, r := range order {
-		groups = append(groups, prGroup{repo: r, entries: stackOrder(byRepo[r])})
+		shown := byRepo[r]
+		if m.prActive {
+			shown = activePRs(shown)
+		}
+		if len(shown) == 0 {
+			continue
+		}
+		groups = append(groups, prGroup{repo: r, prs: byRepo[r], entries: stackOrder(shown)})
 	}
 	// Repo sections follow the same rule as the rows inside them: the repo with
 	// something still open comes before one that is all merged.
@@ -292,6 +304,23 @@ func (m Model) visiblePRs() []prGroup {
 		return groups[i].entries[0].pr.CreatedAt.After(groups[j].entries[0].pr.CreatedAt)
 	})
 	return groups
+}
+
+// withFinished is m listing merged and closed PRs too.
+func (m Model) withFinished() Model {
+	m.prActive = false
+	return m
+}
+
+// activePRs is the PRs still open or in draft.
+func activePRs(prs []core.PR) []core.PR {
+	var out []core.PR
+	for _, pr := range prs {
+		if pr.State == core.PROpen || pr.State == core.PRDraft {
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 // flatPRs is the visible PRs in display order — the index space prSel navigates.
@@ -363,6 +392,9 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.mutatePR(pr, core.PRClosed)
 		}
 		return m, nil
+	case "alt+A":
+		m.keepPRCursor(func() { m.prActive = !m.prActive })
+		return m, nil
 	case "esc":
 		if m.filter.Value() != "" {
 			m.filter.SetValue("")
@@ -393,8 +425,36 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 	}
 	m.err = ""
 	m.setPRStateLocal(pr.Repo, pr.Number, target) // optimistic: flip now
+	// A PR closed while only active ones are listed leaves the list.
+	m.clampPRSel()
 	m.prPending[prKey(pr.Repo, pr.Number)] = true
 	return m, setPRStateCmd(m.curWS.Slug, pr, target)
+}
+
+// keepPRCursor runs change and keeps the cursor on the PR it was on. If that PR
+// is no longer listed, the cursor stays where it was, moved up onto the last
+// row if the list got shorter than that.
+func (m *Model) keepPRCursor(change func()) {
+	var held string
+	if flat := m.flatPRs(); m.prSel >= 0 && m.prSel < len(flat) {
+		held = prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
+	}
+	change()
+	for i, pr := range m.flatPRs() {
+		if prKey(pr.Repo, pr.Number) == held {
+			m.prSel = i
+			return
+		}
+	}
+	m.clampPRSel()
+}
+
+// clampPRSel moves the cursor up onto the last row when the list got shorter
+// than where it was.
+func (m *Model) clampPRSel() {
+	if n := len(m.flatPRs()); m.prSel >= n {
+		m.prSel = max(n-1, 0)
+	}
 }
 
 // setPRStateLocal flips a PR's state in the in-memory model (optimistic update),
@@ -411,22 +471,33 @@ func (m Model) setPRStateLocal(repo string, number int, state core.PRState) {
 
 func (m Model) viewPRs() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Pull requests"))
-	if m.curWS != nil {
-		b.WriteString("  " + dimStyle.Render(m.curWS.Title))
+	head := titleStyle.Render("Pull requests")
+	if m.prActive {
+		head += " " + hintStyle.Render("· active")
 	}
-	b.WriteString("\n")
+	// The title is cut to the line: one that wraps adds a line listHeight
+	// doesn't count, and pushes the frame's top border off the popup. It is
+	// measured as lipgloss wraps it, which counts an emoji's variation
+	// selector where runewidth doesn't.
+	if n := m.w - 4 - visibleWidth(head) - 2; m.curWS != nil && n > 0 {
+		head += "  " + dimStyle.Render(ansi.Truncate(m.curWS.Title, n, "…"))
+	}
+	b.WriteString(head + "\n")
 	b.WriteString(m.filter.View())
 	b.WriteString("\n\n")
 
 	groups := m.visiblePRs()
-	if len(groups) == 0 {
+	switch {
+	case len(groups) > 0:
+	case m.prActive && len(m.withFinished().visiblePRs()) > 0:
+		b.WriteString(dimStyle.Render("  nothing open — M-A shows merged and closed too\n"))
+	default:
 		b.WriteString(dimStyle.Render("  no pull requests yet — they appear when the agent opens them\n"))
 	}
 	var lines []string
 	selLine, i := 0, 0
 	for _, g := range groups {
-		lines = append(lines, repoStyle.Render(g.repo))
+		lines = append(lines, m.renderRepoHeader(g))
 		for _, e := range g.entries {
 			if i == m.prSel {
 				selLine = len(lines)
@@ -443,6 +514,22 @@ func (m Model) viewPRs() string {
 		b.WriteString("\n" + lipglossWarn(m.err))
 	}
 	return b.String()
+}
+
+// renderRepoHeader: the repo's name, and its PR counts by state right-aligned
+// with the rows' trailers — the same badges as a space's row in M-s.
+func (m Model) renderRepoHeader(g prGroup) string {
+	counts := strings.Join(prBadges(g.prs), " ")
+	w := m.rowWidth()
+	name := repoStyle.Render(truncate(g.repo, max(w-visibleWidth(counts)-2, minEntryWidth)))
+	if counts == "" {
+		return name
+	}
+	pad := w - visibleWidth(name) - visibleWidth(counts)
+	if pad < 2 {
+		pad = 2
+	}
+	return name + strings.Repeat(" ", pad) + counts
 }
 
 // prLink formats a PR as a Markdown hyperlink — the title as the link text — so

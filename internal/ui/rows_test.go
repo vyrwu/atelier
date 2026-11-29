@@ -134,10 +134,10 @@ func TestSpaceCounts(t *testing.T) {
 }
 
 func TestPRCounts(t *testing.T) {
-	open, draft, merged, closed := prCounts(&core.Workspace{PRs: []core.PR{
+	open, draft, merged, closed := prCounts([]core.PR{
 		{State: core.PROpen}, {State: core.PRDraft}, {State: core.PRDraft},
 		{State: core.PRMerged}, {State: core.PRClosed},
-	}})
+	})
 	if open != 1 || draft != 2 || merged != 1 || closed != 1 {
 		t.Errorf("prCounts = %d/%d/%d/%d, want 1/2/1/1", open, draft, merged, closed)
 	}

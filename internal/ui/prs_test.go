@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/vyrwu/atelier/internal/core"
 )
@@ -182,5 +185,185 @@ func TestSavePRWritesTheCache(t *testing.T) {
 	}
 	if got := core.Load().Find("s").PRs[0].State; got != core.PRClosed {
 		t.Errorf("state on disk = %q, want closed", got)
+	}
+}
+
+func prsModel(prs ...core.PR) Model {
+	m := Model{w: 120, h: 40, screen: scrPRs, all: []core.Workspace{{Slug: "s", Session: "s", PRs: prs}},
+		prPending: map[string]bool{}, filter: textinput.New(), wt: map[string][]core.Worktree{}}
+	m.curWS = &m.all[0]
+	return m
+}
+
+func listed(m Model) []int {
+	var nums []int
+	for _, p := range m.flatPRs() {
+		nums = append(nums, p.Number)
+	}
+	return nums
+}
+
+var keyActive = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}, Alt: true}
+
+// M-A lists only what is still open or in draft. A repo left with nothing to
+// list drops out, while a listed repo's header still counts what is hidden.
+func TestActiveHidesFinishedPRs(t *testing.T) {
+	gone := prState(4, core.PRMerged, 1)
+	gone.Repo = "o/all-merged"
+	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20),
+		prState(3, core.PRClosed, 30), prState(5, core.PRDraft, 40), gone)
+
+	if got := listed(m); len(got) != 5 {
+		t.Fatalf("all PRs listed = %v, want 5", got)
+	}
+	next, _ := m.Update(keyActive) // through the router, as the key arrives
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 5}) {
+		t.Errorf("active listed = %v, want [1 5]", got)
+	}
+	groups := m.visiblePRs()
+	if len(groups) != 1 {
+		t.Fatalf("active sections = %d, want only the repo with open PRs", len(groups))
+	}
+	head := m.renderRepoHeader(groups[0])
+	for _, want := range []string{"1" + iconPROpen, "1" + iconPRDraft, "1" + iconPRMerged, "1" + iconPRClosed} {
+		if !strings.Contains(ansiRe.ReplaceAllString(head, ""), want) {
+			t.Errorf("header %q lacks %q", head, want)
+		}
+	}
+
+	next, _ = m.updatePRs(keyActive)
+	if got := listed(next.(Model)); len(got) != 5 {
+		t.Errorf("M-A again listed %v, want all 5 back", got)
+	}
+}
+
+// Toggling keeps the cursor on its PR, even when hidden rows above it shift
+// its index: here a merged base under an open tip.
+func TestActiveKeepsTheSelection(t *testing.T) {
+	base := pr(10, "a", "main", 20)
+	base.State = core.PRMerged
+	m := prsModel(base, pr(11, "b", "a", 10))
+	m.prSel = 1
+	if listed(m)[1] != 11 {
+		t.Fatalf("setup: listed %v, want #11 second", listed(m))
+	}
+
+	next, _ := m.updatePRs(keyActive)
+	m = next.(Model)
+	if flat := m.flatPRs(); m.prSel != 0 || flat[0].Number != 11 {
+		t.Errorf("active: prSel=%d over %v, want #11 at 0", m.prSel, listed(m))
+	}
+	next, _ = m.updatePRs(keyActive)
+	if m = next.(Model); m.prSel != 1 {
+		t.Errorf("all again: prSel=%d, want #11 back at 1", m.prSel)
+	}
+}
+
+// A selected PR that M-A hides takes the cursor with it no further than the
+// last row left, so an action never points past the end of the list.
+func TestActiveClampsAHiddenSelection(t *testing.T) {
+	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PRClosed, 30))
+	m.prSel = 2
+	next, _ := m.updatePRs(keyActive)
+	if m = next.(Model); m.prSel != 1 {
+		t.Errorf("prSel = %d over %v, want the last row, 1", m.prSel, listed(m))
+	}
+}
+
+// Closing the last row of the active list takes it off the list at once; the
+// cursor moves up onto a row that is still there instead of pointing past the end.
+func TestCloseInActiveViewKeepsACursor(t *testing.T) {
+	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
+	m.prActive = true
+	m.prSel = 1
+
+	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("M-c fired no state change")
+	}
+	if got := listed(m); !reflect.DeepEqual(got, []int{1}) {
+		t.Errorf("listed %v after closing #2, want [1]", got)
+	}
+	if m.prSel != 0 {
+		t.Errorf("prSel = %d, want 0", m.prSel)
+	}
+}
+
+// The header's counts sit at the rows' right edge, and a long repo name is cut
+// rather than wrapping the line.
+func TestRepoHeaderFitsTheRow(t *testing.T) {
+	for _, w := range []int{120, 40} {
+		m := Model{w: w}
+		g := prGroup{repo: "wawafertility/a-very-long-repository-name-indeed", prs: []core.PR{{State: core.PROpen}}}
+		head := m.renderRepoHeader(g)
+		if got := visibleWidth(head); got != m.rowWidth() {
+			t.Errorf("w=%d: header width %d, want %d: %q", w, got, m.rowWidth(), head)
+		}
+		if !strings.HasSuffix(ansiRe.ReplaceAllString(head, ""), "1"+iconPROpen) {
+			t.Errorf("w=%d: counts not at the right edge: %q", w, head)
+		}
+	}
+	if got := (Model{w: 120}).renderRepoHeader(prGroup{repo: "o/r"}); ansiRe.ReplaceAllString(got, "") != "o/r" {
+		t.Errorf("no PRs: header = %q, want the bare repo", got)
+	}
+}
+
+// M-A belongs to the PR view. Anywhere else it is swallowed, or a filter
+// would take it as an "A".
+func TestActiveKeyIsSwallowedOffThePRView(t *testing.T) {
+	m := prsModel(prState(1, core.PROpen, 10))
+	m.screen = scrActive
+	m.filter.Focus()
+	next, _ := m.Update(keyActive)
+	got := next.(Model)
+	if got.filter.Value() != "" || got.prActive {
+		t.Errorf("M-A in Spaces: filter=%q prActive=%v, want it swallowed", got.filter.Value(), got.prActive)
+	}
+}
+
+// Active mode blames itself for an empty list only when showing finished PRs
+// would fill it — not when the filter matches nothing at all.
+func TestActiveEmptyStateNamesTheCause(t *testing.T) {
+	m := prsModel(prState(1, core.PRMerged, 10))
+	m.prActive = true
+	if v := ansiRe.ReplaceAllString(m.viewPRs(), ""); !strings.Contains(v, "M-A shows merged") {
+		t.Errorf("only merged PRs: want the M-A hint, got %q", v)
+	}
+	m.filter.SetValue("zzz")
+	if v := ansiRe.ReplaceAllString(m.viewPRs(), ""); strings.Contains(v, "M-A shows merged") {
+		t.Errorf("filter matching nothing: blamed active mode: %q", v)
+	}
+}
+
+// The "· active" marker never wraps the title line: a wrapped line is one
+// listHeight doesn't count, and the frame's top border falls off the popup.
+func TestActiveTitleStaysOneLine(t *testing.T) {
+	// A full list, so a wrapped title line has no spare row to take.
+	var prs []core.PR
+	for i := 1; i <= 40; i++ {
+		prs = append(prs, prState(i, core.PROpen, i))
+	}
+	m := prsModel(prs...)
+	m.w, m.h, m.prActive = 64, 30, true
+	// Wide characters take two cells each, and an emoji's variation selector
+	// widens it in lipgloss's count: a cut by runes would still wrap.
+	for _, title := range []string{
+		"a space title long enough to run past the popup edge easily",
+		"日本語のとても長いスペースのタイトルがここにあります日本語",
+		strings.Repeat("⚠️ fix ", 20),
+	} {
+		m.all[0].Title = title
+		head, _, _ := strings.Cut(m.viewPRs(), "\n")
+		if got := lipgloss.Width(head); got > m.w-4 {
+			t.Errorf("title line is %d cells, wider than the %d-cell content: %q", got, m.w-4, head)
+		}
+		if !strings.Contains(head, "· active") {
+			t.Errorf("active marker missing: %q", head)
+		}
+		if got := lipgloss.Height(m.View()); got != m.h {
+			t.Errorf("View is %d lines, want the popup's %d", got, m.h)
+		}
 	}
 }

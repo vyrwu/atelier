@@ -121,7 +121,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   a status-line spinner (`@atelier_spin`) that resolves into a check-mark.
 - PR view: `↵` opens the diff as a window, `M-e` its checks, `M-b` the
   browser, `M-o` reopens or marks a draft ready, `M-c` closes (nothing converts
-  back to draft), `M-y` copies a Markdown link. The diff is local `git diff <base>...HEAD` in the worktree on the PR's
+  back to draft), `M-y` copies a Markdown link, `M-A` lists only open and
+  draft PRs (per overlay open, not stored; Shift, as `M-a` is the agent).
+  The diff is local `git diff <base>...HEAD` in the worktree on the PR's
   head branch in the PR's repo, after fetching the base (instant, offline, no
   size limit — GitHub's diff endpoint refuses past 20k lines); with no such
   worktree or no known base it falls back to `gh pr diff`. It is piped to
@@ -153,7 +155,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   status jobs pin the state, config, cache, and root paths. The overlay never
   queries GitHub; it re-reads the cache every second, keeping the cursor on its
   PR. Worktree freshness is computed off the path that builds the model.
-- PR rows name their base; stacked PRs (one's base is another's head) render as
+- Repo headers count the section's PRs by state with the Spaces badges
+  (`prBadges`): the PRs the filter matches, including any `M-A` hides.
+  PR rows name their base; stacked PRs (one's base is another's head) render as
   a contiguous run, base first, joined by a gutter line — derived per render,
   never stored. Rows are ordered open · draft · merged · closed, newest first; a
   stack takes its most active member's state. A PR in its base's merge queue

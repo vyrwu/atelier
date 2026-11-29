@@ -96,6 +96,7 @@ type Model struct {
 	confirmSwap  bool            // the confirm is for a swap of focusWS, not a delete
 	swapTo       agent.Kind      // the agent the swap hands focusWS to (Tab cycles)
 	prPending    map[string]bool // PRs (repo#num) with a state change in flight
+	prActive     bool            // M-A: the PR view lists only open and draft PRs
 
 	err  string
 	note string // transient positive feedback (e.g. "copied link")
@@ -398,18 +399,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 	case cacheTickMsg:
-		// The cache can reorder the list; the cursor stays on its PR.
-		flat := m.flatPRs()
-		var held string
-		if m.prSel >= 0 && m.prSel < len(flat) {
-			held = prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
-		}
-		m.applyCache(core.Load())
-		for i, pr := range m.flatPRs() {
-			if prKey(pr.Repo, pr.Number) == held {
-				m.prSel = i
-			}
-		}
+		// The cache can reorder the list, or drop a PR that merged from the
+		// active-only list; the cursor stays on its PR.
+		m.keepPRCursor(func() { m.applyCache(core.Load()) })
 		return m, cacheTickCmd()
 	case wtFreshMsg:
 		m.wtLoading = false
@@ -517,6 +509,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// M-P focuses a Spaces row; anywhere else a text field would type "P".
 			return m, nil
 		}
+		if msg.String() == "alt+A" && m.screen != scrPRs {
+			// M-A lists only active PRs; anywhere else a text field would type "A".
+			return m, nil
+		}
 		switch m.screen {
 		case scrActive:
 			return m.updateActive(msg)
@@ -593,7 +589,7 @@ func (m Model) screenFooter() string {
 	case scrNew:
 		return hintStyle.Render("↵ start (background)  ·  ⌥↵ start & open  ·  tab switch agent  ·  ^j newline  ·  esc close")
 	case scrPRs:
-		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-y copy")
+		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-y copy", "M-A active")
 	case scrWorktrees:
 		return m.footer("shell")
 	case scrConfirm:
