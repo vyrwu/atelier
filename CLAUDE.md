@@ -160,8 +160,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
 - Repo headers count the section's PRs by state with the Spaces badges
   (`prBadges`): the PRs the filter matches, including those the active view
   hides. A PR that merges or closes under the cursor on a cache re-read stays
-  listed (`prKept`) until the cursor leaves it, the filter text changes, or it
-  is acted on, so `M-c` never lands on a neighbour.
+  listed (`prKept`) until the cursor leaves it, the filter text changes,
+  `M-A`/`M-p` rebuild the list, or it is acted on, so a merge landing never
+  slides a neighbour under `M-c`.
   PR rows name their base; stacked PRs (one's base is another's head) render as
   a contiguous run, base first, joined by a gutter line — derived per render,
   never stored. Rows are ordered open · draft · merged · closed, newest first; a
