@@ -154,6 +154,48 @@ func TestUsageStatusFreshnessAndLabels(t *testing.T) {
 	}
 }
 
+func TestAntigravityWindowLabels(t *testing.T) {
+	now := time.Now()
+	window := func(id string, spent float64) UsageBucket {
+		return UsageBucket{ID: id, Name: id, Primary: &UsageWindow{Used: &spent, Reset: now.Add(time.Hour).Unix()}}
+	}
+	plain := func(buckets ...UsageBucket) string {
+		got := renderUsage(Antigravity, Usage{Observed: now, Buckets: buckets}, now)
+		for strings.Contains(got, "#[") {
+			start := strings.Index(got, "#[")
+			got = got[:start] + got[start+strings.Index(got[start:], "]")+1:]
+		}
+		return strings.TrimPrefix(got, "\U00100002~")
+	}
+	five, weekly := window("gemini-5h", 9.8), window("gemini-weekly", 2.5)
+	for _, tc := range []struct {
+		buckets []UsageBucket
+		want    string
+	}{
+		{[]UsageBucket{weekly, five}, " 5h 9% 7d 2%"},
+		{[]UsageBucket{window("weekly", 40)}, " 7d 40%"},
+		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 5h 9% 12h 1% 7d 3%"},
+		{[]UsageBucket{window("gemini-daily", 1), window("gemini-30m", 2)}, " 30m 2% 1d 1%"},
+		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 5h 9% 7d 2%"},
+		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 5h 9% 7d 2% gemini-pro: 5h 1%"},
+		{[]UsageBucket{five, window("weekly", 40)}, " weekly: 7d 40% gemini: 5h 9%"},
+		{[]UsageBucket{window("tokens", 20)}, " tokens: 20%"},
+		{[]UsageBucket{five, window("gemini-tokens", 20), weekly}, " gemini: 5h 9% 7d 2% gemini-tokens: 20%"},
+		{[]UsageBucket{window("gemini-36h", 1), window("gemini-05h", 2), window("gemini-90m", 3)}, " gemini-05h: 2% gemini-36h: 1% gemini-90m: 3%"},
+		// The cache is hand-editable JSON; a missing window must not crash the bar.
+		{[]UsageBucket{{ID: "gemini-5h"}}, " gemini-5h: —"},
+	} {
+		if got := plain(tc.buckets...); got != tc.want {
+			t.Errorf("rendered %q, want %q", got, tc.want)
+		}
+	}
+	cached := []UsageBucket{weekly, five}
+	plain(cached...)
+	if cached[0].ID != "gemini-weekly" || cached[1].Name != "gemini-5h" || cached[1].Primary.Minutes != 0 {
+		t.Errorf("rendering changed the cached reading: %+v", cached)
+	}
+}
+
 func TestUsageCacheSeparatesAgentHomes(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	one := usagePath(Codex)

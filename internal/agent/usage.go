@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -8,7 +9,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -218,7 +221,12 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 	if ((k == Claude || k == Antigravity) && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute {
 		text += "~"
 	}
-	for _, b := range u.Buckets {
+	labelled, buckets := len(u.Buckets) > 1, u.Buckets
+	if k == Antigravity {
+		buckets, labelled = antigravityBuckets(u.Buckets)
+	}
+	previous := ""
+	for _, b := range buckets {
 		// Keep the two labelled Claude slots even when one field is omitted.
 		// Hiding the slot made a partial response look like a complete balance.
 		if k == Claude {
@@ -229,11 +237,11 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 				b.Secondary = &UsageWindow{Minutes: 10080}
 			}
 		}
-		if len(u.Buckets) > 1 || k == Antigravity {
-			name := b.Name
-			if name == "" {
-				name = b.ID
-			}
+		name := b.Name
+		if name == "" {
+			name = b.ID
+		}
+		if labelled && (k != Antigravity || name != previous) {
 			// Provider labels are data in a tmux format: allow only short plain
 			// identifiers, never control characters or style/format directives.
 			var label []rune
@@ -247,6 +255,7 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 			}
 			text += " " + string(label) + ":"
 		}
+		previous = name
 		if b.Primary == nil && b.Secondary == nil {
 			text += " —"
 		}
@@ -277,6 +286,61 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 		}
 	}
 	return text
+}
+
+// antigravityBuckets reads each quota key, such as "gemini-5h" or
+// "gemini-weekly", as a model family and a window length, and orders the
+// windows by family, shortest first. A window is named by its family, or by
+// its whole key when its length is unknown. Labels appear only when there is
+// more than one family or an unknown length. The cached reading is not modified.
+func antigravityBuckets(in []UsageBucket) (out []UsageBucket, labelled bool) {
+	families := map[string]bool{}
+	for _, b := range in {
+		family, minutes := antigravityWindow(b.ID)
+		b.Name = family
+		if minutes == 0 || b.Primary == nil {
+			b.Name, labelled = b.ID, true
+		} else {
+			w := *b.Primary
+			w.Minutes = minutes
+			b.Primary = &w
+		}
+		families[b.Name] = true
+		out = append(out, b)
+	}
+	length := func(b UsageBucket) int {
+		if b.Primary == nil {
+			return 0
+		}
+		return b.Primary.Minutes
+	}
+	slices.SortStableFunc(out, func(a, b UsageBucket) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(length(a), length(b)))
+	})
+	return out, labelled || len(families) > 1
+}
+
+func antigravityWindow(id string) (family string, minutes int) {
+	period := id
+	if i := strings.LastIndex(id, "-"); i >= 0 {
+		family, period = id[:i], id[i+1:]
+	}
+	switch period {
+	case "daily":
+		return family, 1440
+	case "weekly":
+		return family, 10080
+	}
+	// Accept only a length that renders as the key itself, never a rounded one.
+	for _, unit := range []struct {
+		suffix string
+		scale  int
+	}{{"m", 1}, {"h", 60}, {"d", 1440}} {
+		if n, err := strconv.Atoi(strings.TrimSuffix(period, unit.suffix)); err == nil && n > 0 && usageDuration(n*unit.scale) == period {
+			return family, n * unit.scale
+		}
+	}
+	return family, 0
 }
 
 func usageDuration(minutes int) string {
