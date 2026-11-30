@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vyrwu/atelier/internal/core"
@@ -488,18 +489,17 @@ func (m Model) setPRStateLocal(repo string, number int, state core.PRState) {
 
 func (m Model) viewPRs() string {
 	var b strings.Builder
-	head := titleStyle.Render("Pull requests")
-	if m.prsActive() {
-		head += " " + hintStyle.Render("· active")
-	}
-	// The title is cut to the line: one that wraps adds a line listHeight
-	// doesn't count, and pushes the frame's top border off the popup. It is
-	// measured as lipgloss wraps it, which counts an emoji's variation
-	// selector where runewidth doesn't.
-	if n := m.w - 4 - visibleWidth(head) - 2; m.curWS != nil && n > 0 {
+	// The title line: the view, the space, and the all │ active switch at the
+	// rows' right edge. The space's title is cut to fit, since a line that
+	// wraps is one listHeight doesn't count and pushes the frame's top border
+	// off the popup. It is measured as lipgloss wraps it, which counts an
+	// emoji's variation selector where runewidth doesn't.
+	head, scope, w := titleStyle.Render("Pull requests"), m.prScope(), m.rowWidth()
+	if n := w - lipgloss.Width(head) - lipgloss.Width(scope) - 4; m.curWS != nil && n > 0 {
 		head += "  " + dimStyle.Render(ansi.Truncate(m.curWS.Title, n, "…"))
 	}
-	b.WriteString(head + "\n")
+	pad := max(w-lipgloss.Width(head)-lipgloss.Width(scope), 2)
+	b.WriteString(head + strings.Repeat(" ", pad) + scope + "\n")
 	b.WriteString(m.filter.View())
 	b.WriteString("\n\n")
 
@@ -547,6 +547,18 @@ func (m Model) renderRepoHeader(g prGroup) string {
 		pad = 2
 	}
 	return name + strings.Repeat(" ", pad) + counts
+}
+
+// prScope is the PR view's all │ active switch: the space's choice lit, the
+// other faint, so which PRs are listed is never left to be inferred.
+func (m Model) prScope() string {
+	all, active := faintStyle.Render("all"), faintStyle.Render("active")
+	if m.prsActive() {
+		active = titleStyle.Render("active")
+	} else {
+		all = titleStyle.Render("all")
+	}
+	return all + faintStyle.Render(" │ ") + active
 }
 
 // prLink formats a PR as a Markdown hyperlink — the title as the link text — so

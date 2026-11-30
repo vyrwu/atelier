@@ -382,8 +382,9 @@ func TestActiveEmptyStateNamesTheCause(t *testing.T) {
 	}
 }
 
-// The "· active" marker never wraps the title line: a wrapped line is one
+// The all │ active switch never wraps the title line: a wrapped line is one
 // listHeight doesn't count, and the frame's top border falls off the popup.
+// The space's title gives way, and the switch keeps the rows' right edge.
 func TestActiveTitleStaysOneLine(t *testing.T) {
 	// A full list, so a wrapped title line has no spare row to take.
 	var prs []core.PR
@@ -404,8 +405,8 @@ func TestActiveTitleStaysOneLine(t *testing.T) {
 		if got := lipgloss.Width(head); got > m.w-4 {
 			t.Errorf("title line is %d cells, wider than the %d-cell content: %q", got, m.w-4, head)
 		}
-		if !strings.Contains(head, "· active") {
-			t.Errorf("active marker missing: %q", head)
+		if !strings.HasSuffix(head, "all │ active") || lipgloss.Width(head) != m.rowWidth() {
+			t.Errorf("switch not at the rows' right edge (%d cells): %q", m.rowWidth(), head)
 		}
 		if got := lipgloss.Height(m.View()); got != m.h {
 			t.Errorf("View is %d lines, want the popup's %d", got, m.h)
