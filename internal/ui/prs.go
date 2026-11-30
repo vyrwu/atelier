@@ -425,9 +425,12 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Quit
 	default:
+		before := m.filter.Value()
 		var cmd tea.Cmd
 		m.filter, cmd = m.filter.Update(msg)
-		m.prKept = ""
+		if m.filter.Value() != before {
+			m.prKept = "" // a new list; a key that only moves the caret keeps it
+		}
 		if m.prSel >= len(m.flatPRs()) {
 			m.prSel = 0
 		}
@@ -447,8 +450,11 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 		return m, nil // already there
 	}
 	m.err = ""
-	m.setPRStateLocal(pr.Repo, pr.Number, target) // optimistic: flip now
-	// A PR closed while only active ones are listed leaves the list.
+	// Optimistic: flip now. A PR acted on is listed, or hidden, by its new
+	// state, even one kept under the cursor; one closed while only active ones
+	// are listed leaves the list.
+	m.prKept = ""
+	m.setPRStateLocal(pr.Repo, pr.Number, target)
 	m.clampPRSel()
 	m.prPending[prKey(pr.Repo, pr.Number)] = true
 	return m, setPRStateCmd(m.curWS.Slug, pr, target)

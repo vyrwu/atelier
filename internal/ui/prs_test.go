@@ -257,7 +257,11 @@ func TestScopeIsSavedPerSpace(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	m.err = "stale"
 	next, _ := m.updatePRs(keyScope)
+	if got := next.(Model).err; got != "" {
+		t.Errorf("err = %q after a saved M-A, want it cleared", got)
+	}
 	if st := core.Load(); !st.Find("s").PRsAll || st.Find("other").PRsAll {
 		t.Errorf("after M-A: s=%v other=%v, want only s listing all", st.Find("s").PRsAll, st.Find("other").PRsAll)
 	}
@@ -442,5 +446,86 @@ func TestMergeUnderTheCursorKeepsIt(t *testing.T) {
 	}
 	if flat := m.flatPRs(); flat[m.prSel].Number != 3 {
 		t.Errorf("cursor on #%d, want #3 where it moved", flat[m.prSel].Number)
+	}
+}
+
+// keptModel is a PR view whose cursor sat on #2 when it merged: #1 and #2 in
+// one repo, #3 in an older one, so the kept row has a row on either side.
+func keptModel(t *testing.T) Model {
+	t.Helper()
+	third := prState(3, core.PROpen, 30)
+	third.Repo = "o/older"
+	m := prsModel(t, prState(1, core.PROpen, 5), prState(2, core.PROpen, 10), third)
+	m.filter.Focus()
+	m.prSel = 1
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRMerged }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 2, 3}) || m.prSel != 1 {
+		t.Fatalf("setup: listed %v prSel %d, want #2 kept at 1", got, m.prSel)
+	}
+	return m
+}
+
+// The kept row goes only when the cursor leaves it or the list is rebuilt —
+// never on a key that does neither, which would slide a neighbour under M-c.
+func TestKeptPRLeavesWithTheCursor(t *testing.T) {
+	alt := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true} }
+	for name, k := range map[string]tea.KeyMsg{
+		"left": {Type: tea.KeyLeft}, "tab": {Type: tea.KeyTab}, "pgdown": {Type: tea.KeyPgDown},
+		"alt+d": alt('d'),
+	} {
+		m := keptModel(t)
+		next, _ := m.Update(k)
+		if got := next.(Model); got.selectedPR() != prKey("wawafertility/infrastructure", 2) {
+			t.Errorf("%s: cursor on %q over %v, want the kept #2", name, got.selectedPR(), listed(got))
+		}
+	}
+
+	leaves := map[string]func(Model) Model{
+		"down": func(m Model) Model { n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyDown}); return n.(Model) },
+		"typing": func(m Model) Model {
+			n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+			return n.(Model)
+		},
+		"esc": func(m Model) Model {
+			m.filter.SetValue("pr")
+			n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyEsc})
+			return n.(Model)
+		},
+		"M-A twice": func(m Model) Model {
+			n, _ := m.updatePRs(keyScope)
+			n, _ = n.(Model).updatePRs(keyScope)
+			return n.(Model)
+		},
+		"M-p": func(m Model) Model { n, _ := m.Update(alt('p')); return n.(Model) },
+	}
+	for name, leave := range leaves {
+		if got := leave(keptModel(t)); got.lists(prKey("wawafertility/infrastructure", 2)) {
+			t.Errorf("%s: merged #2 still listed: %v", name, listed(got))
+		}
+	}
+	// Leaving by a move holds the cursor on the row it moved to.
+	m := leaves["down"](keptModel(t))
+	if got := m.selectedPR(); got != prKey("o/older", 3) {
+		t.Errorf("down: cursor on %q, want #3", got)
+	}
+}
+
+// Reopening a kept closed PR lets it go: if the reopen fails and it closes
+// again, it is hidden rather than left listed with the cursor elsewhere.
+func TestActingOnAKeptPRReleasesIt(t *testing.T) {
+	m := keptModel(t)
+	m.setPRStateLocal("wawafertility/infrastructure", 2, core.PRClosed)
+	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}, Alt: true})
+	m = next.(Model)
+	if cmd == nil || m.prKept != "" {
+		t.Fatalf("M-o on the kept row: cmd=%v prKept=%q, want a reopen sent and the row released", cmd != nil, m.prKept)
+	}
+	m.setPRStateLocal("wawafertility/infrastructure", 2, core.PRClosed) // the reopen failed
+	if m.lists(prKey("wawafertility/infrastructure", 2)) {
+		t.Errorf("closed #2 still listed after a failed reopen: %v", listed(m))
 	}
 }
