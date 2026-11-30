@@ -1,12 +1,16 @@
 package ui
 
 import (
+	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/vyrwu/atelier/internal/core"
 )
@@ -182,5 +186,424 @@ func TestSavePRWritesTheCache(t *testing.T) {
 	}
 	if got := core.Load().Find("s").PRs[0].State; got != core.PRClosed {
 		t.Errorf("state on disk = %q, want closed", got)
+	}
+}
+
+// prsModel is the PR view of one space, saved to a scratch state file so M-A
+// has a space to save its choice on.
+func prsModel(t *testing.T, prs ...core.PR) Model {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = append(s.Workspaces, core.Workspace{Slug: "s", Session: "s", PRs: prs})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := Model{w: 120, h: 40, screen: scrPRs, all: []core.Workspace{{Slug: "s", Session: "s", PRs: prs}},
+		prPending: map[string]bool{}, filter: textinput.New(), wt: map[string][]core.Worktree{}}
+	m.curWS = &m.all[0]
+	return m
+}
+
+func listed(m Model) []int {
+	var nums []int
+	for _, p := range m.flatPRs() {
+		nums = append(nums, p.Number)
+	}
+	return nums
+}
+
+var keyScope = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}, Alt: true}
+
+// A space lists only what is still open or in draft until it asks for all
+// (M-A). A repo with nothing to list drops out, while a listed repo's header
+// still counts what is hidden.
+func TestActiveIsTheDefault(t *testing.T) {
+	gone := prState(4, core.PRMerged, 1)
+	gone.Repo = "o/all-merged"
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20),
+		prState(3, core.PRClosed, 30), prState(5, core.PRDraft, 40), gone)
+
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 5}) {
+		t.Errorf("default listed = %v, want the active [1 5]", got)
+	}
+	groups := m.visiblePRs()
+	if len(groups) != 1 {
+		t.Fatalf("active sections = %d, want only the repo with open PRs", len(groups))
+	}
+	head := m.renderRepoHeader(groups[0])
+	for _, want := range []string{"1" + iconPROpen, "1" + iconPRDraft, "1" + iconPRMerged, "1" + iconPRClosed} {
+		if !strings.Contains(ansiRe.ReplaceAllString(head, ""), want) {
+			t.Errorf("header %q lacks %q", head, want)
+		}
+	}
+
+	next, _ := m.Update(keyScope) // through the router, as the key arrives
+	m = next.(Model)
+	if got := listed(m); len(got) != 5 {
+		t.Errorf("M-A listed %v, want all 5", got)
+	}
+	next, _ = m.updatePRs(keyScope)
+	if got := listed(next.(Model)); !reflect.DeepEqual(got, []int{1, 5}) {
+		t.Errorf("M-A again listed %v, want the active [1 5] back", got)
+	}
+}
+
+// M-A is the space's choice: saved, so the PR view opens the same way next
+// time, and only for that space.
+func TestScopeIsSavedPerSpace(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20))
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = append(s.Workspaces, core.Workspace{Slug: "other", Session: "other"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.err = "stale"
+	next, _ := m.updatePRs(keyScope)
+	if got := next.(Model).err; got != "" {
+		t.Errorf("err = %q after a saved M-A, want it cleared", got)
+	}
+	if st := core.Load(); !st.Find("s").PRsAll || st.Find("other").PRsAll {
+		t.Errorf("after M-A: s=%v other=%v, want only s listing all", st.Find("s").PRsAll, st.Find("other").PRsAll)
+	}
+	next, _ = next.(Model).updatePRs(keyScope)
+	if core.Load().Find("s").PRsAll || next.(Model).curWS.PRsAll {
+		t.Error("M-A again: still all, want active saved")
+	}
+}
+
+// A space deleted since the overlay opened gets an error, not a choice saved
+// for nothing, and its list is left as it was.
+func TestScopeOnAMissingSpace(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20))
+	if err := core.Update(func(s *core.State) { s.Workspaces = nil }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.updatePRs(keyScope)
+	got := next.(Model)
+	if !strings.Contains(got.err, "no longer exists") || got.curWS.PRsAll {
+		t.Errorf("err=%q PRsAll=%v, want the error and the list unchanged", got.err, got.curWS.PRsAll)
+	}
+}
+
+// Switching keeps the cursor on its PR, even when hidden rows above it shift
+// its index: here a merged base under an open tip.
+func TestScopeKeepsTheSelection(t *testing.T) {
+	base := pr(10, "a", "main", 20)
+	base.State = core.PRMerged
+	m := prsModel(t, base, pr(11, "b", "a", 10))
+	if got := listed(m); !reflect.DeepEqual(got, []int{11}) {
+		t.Fatalf("setup: listed %v, want only #11", got)
+	}
+
+	next, _ := m.updatePRs(keyScope)
+	m = next.(Model)
+	if flat := m.flatPRs(); m.prSel != 1 || flat[1].Number != 11 {
+		t.Errorf("all: prSel=%d over %v, want #11 at 1", m.prSel, listed(m))
+	}
+	next, _ = m.updatePRs(keyScope)
+	if m = next.(Model); m.prSel != 0 {
+		t.Errorf("active again: prSel=%d, want #11 back at 0", m.prSel)
+	}
+}
+
+// A selected PR that M-A hides takes the cursor with it no further than the
+// last row left, so an action never points past the end of the list.
+func TestActiveClampsAHiddenSelection(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PRClosed, 30))
+	m.all[0].PRsAll = true
+	m.prSel = 2
+	next, _ := m.updatePRs(keyScope)
+	if m = next.(Model); m.prSel != 1 {
+		t.Errorf("prSel = %d over %v, want the last row, 1", m.prSel, listed(m))
+	}
+}
+
+var (
+	keyOpen  = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}, Alt: true}
+	keyClose = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true}
+)
+
+// M-o and M-c keep the cursor on the PR they act on wherever it re-sorts to,
+// so the next key acts on the same PR, never on one that slid into its row.
+func TestActingOnAPRKeepsTheCursorOnIt(t *testing.T) {
+	selected := func(m Model) int { return m.flatPRs()[m.prSel].Number }
+
+	// Ready for review: the draft re-sorts among the open PRs, newest first.
+	draft := prState(3, core.PRDraft, 5)
+	m := prsModel(t, prState(1, core.PROpen, 30), prState(2, core.PROpen, 40), draft)
+	m.prSel = 2
+	next, cmd := m.updatePRs(keyOpen)
+	if m = next.(Model); cmd == nil || selected(m) != 3 || !reflect.DeepEqual(listed(m), []int{3, 1, 2}) {
+		t.Errorf("M-o: cursor on #%d over %v, want #3 at the top", selected(m), listed(m))
+	}
+	// GitHub's answer can re-sort it again; the cursor still follows.
+	next, _ = m.Update(prMutatedMsg{slug: "s", repo: draft.Repo, number: 3, pr: draft})
+	if m = next.(Model); selected(m) != 3 {
+		t.Errorf("reconciled back to draft: cursor on #%d over %v, want #3", selected(m), listed(m))
+	}
+
+	// Closing in the full list sends the PR to the bottom, with the cursor.
+	m = prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PROpen, 30))
+	m.all[0].PRsAll = true
+	next, _ = m.updatePRs(keyClose)
+	if m = next.(Model); selected(m) != 1 || !reflect.DeepEqual(listed(m), []int{2, 3, 1}) {
+		t.Errorf("M-c in all: cursor on #%d over %v, want #1 at the bottom", selected(m), listed(m))
+	}
+
+	// Closing in the active view keeps the closed row under the cursor, its
+	// change in flight, until the cursor moves on.
+	m = prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
+	m.prSel = 1
+	next, _ = m.updatePRs(keyClose)
+	if m = next.(Model); selected(m) != 2 || !reflect.DeepEqual(listed(m), []int{1, 2}) {
+		t.Errorf("M-c in active: cursor on #%d over %v, want the closed #2 still under it", selected(m), listed(m))
+	}
+	next, _ = m.updatePRs(tea.KeyMsg{Type: tea.KeyUp})
+	if m = next.(Model); selected(m) != 1 || !reflect.DeepEqual(listed(m), []int{1}) {
+		t.Errorf("moved off: cursor on #%d over %v, want #1 alone", selected(m), listed(m))
+	}
+}
+
+// The header's counts sit at the rows' right edge, and a long repo name is cut
+// rather than wrapping the line.
+func TestRepoHeaderFitsTheRow(t *testing.T) {
+	for _, w := range []int{120, 40} {
+		m := Model{w: w}
+		g := prGroup{repo: "wawafertility/a-very-long-repository-name-indeed", prs: []core.PR{{State: core.PROpen}}}
+		head := m.renderRepoHeader(g)
+		if got := visibleWidth(head); got != m.rowWidth() {
+			t.Errorf("w=%d: header width %d, want %d: %q", w, got, m.rowWidth(), head)
+		}
+		if !strings.HasSuffix(ansiRe.ReplaceAllString(head, ""), "1"+iconPROpen) {
+			t.Errorf("w=%d: counts not at the right edge: %q", w, head)
+		}
+	}
+	if got := (Model{w: 120}).renderRepoHeader(prGroup{repo: "o/r"}); ansiRe.ReplaceAllString(got, "") != "o/r" {
+		t.Errorf("no PRs: header = %q, want the bare repo", got)
+	}
+}
+
+// M-A belongs to the PR view. Anywhere else it is swallowed, or a filter
+// would take it as an "A".
+func TestActiveKeyIsSwallowedOffThePRView(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10))
+	m.screen = scrActive
+	m.filter.Focus()
+	next, _ := m.Update(keyScope)
+	got := next.(Model)
+	if got.filter.Value() != "" || got.curWS.PRsAll {
+		t.Errorf("M-A in Spaces: filter=%q PRsAll=%v, want it swallowed", got.filter.Value(), got.curWS.PRsAll)
+	}
+}
+
+// Active mode blames itself for an empty list only when showing finished PRs
+// would fill it — not when the filter matches nothing at all.
+func TestActiveEmptyStateNamesTheCause(t *testing.T) {
+	m := prsModel(t, prState(1, core.PRMerged, 10))
+	if v := ansiRe.ReplaceAllString(m.viewPRs(), ""); !strings.Contains(v, "M-A shows merged") {
+		t.Errorf("only merged PRs: want the M-A hint, got %q", v)
+	}
+	m.filter.SetValue("zzz")
+	if v := ansiRe.ReplaceAllString(m.viewPRs(), ""); strings.Contains(v, "M-A shows merged") {
+		t.Errorf("filter matching nothing: blamed active mode: %q", v)
+	}
+}
+
+// The all │ active switch never wraps the title line: a wrapped line is one
+// listHeight doesn't count, and the frame's top border falls off the popup.
+// The space's title gives way, and the switch keeps the rows' right edge.
+func TestActiveTitleStaysOneLine(t *testing.T) {
+	// A full list, so a wrapped title line has no spare row to take.
+	var prs []core.PR
+	for i := 1; i <= 40; i++ {
+		prs = append(prs, prState(i, core.PROpen, i))
+	}
+	m := prsModel(t, prs...)
+	m.w, m.h = 64, 30
+	// Wide characters take two cells each, and an emoji's variation selector
+	// widens it in lipgloss's count: a cut by runes would still wrap.
+	for _, title := range []string{
+		"a space title long enough to run past the popup edge easily",
+		"日本語のとても長いスペースのタイトルがここにあります日本語",
+		strings.Repeat("⚠️ fix ", 20),
+	} {
+		m.all[0].Title = title
+		head, _, _ := strings.Cut(m.viewPRs(), "\n")
+		if got := lipgloss.Width(head); got > m.w-4 {
+			t.Errorf("title line is %d cells, wider than the %d-cell content: %q", got, m.w-4, head)
+		}
+		if !strings.HasSuffix(head, "all │ active") || lipgloss.Width(head) != m.rowWidth() {
+			t.Errorf("switch not at the rows' right edge (%d cells): %q", m.rowWidth(), head)
+		}
+		if got := lipgloss.Height(m.View()); got != m.h {
+			t.Errorf("View is %d lines, want the popup's %d", got, m.h)
+		}
+	}
+}
+
+// A PR that merges under the cursor stays listed there, merged, so M-c can't
+// land on the neighbour that would slide into its row. Once the cursor moves
+// off it, the active view lets it go and the cursor stays where it moved.
+func TestMergeUnderTheCursorKeepsIt(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PROpen, 30))
+	m.prSel = 1
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRMerged }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if flat := m.flatPRs(); m.prSel >= len(flat) || flat[m.prSel].Number != 2 {
+		t.Fatalf("after the merge landed: prSel=%d over %v, want #2 still selected", m.prSel, listed(m))
+	}
+	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true})
+	if cmd != nil || !strings.Contains(next.(Model).err, "merged") {
+		t.Errorf("M-c on the merged row: cmd=%v err=%q, want the merged notice and nothing sent", cmd != nil, next.(Model).err)
+	}
+	// It stays through later ticks while the cursor is on it.
+	next, _ = m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if !m.lists(prKey("wawafertility/infrastructure", 2)) {
+		t.Fatalf("a later tick dropped the merged #2 from under the cursor: %v", listed(m))
+	}
+
+	next, _ = m.updatePRs(tea.KeyMsg{Type: tea.KeyUp})
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 3}) {
+		t.Errorf("after moving off: listed %v, want [1 3]", got)
+	}
+	if flat := m.flatPRs(); flat[m.prSel].Number != 3 {
+		t.Errorf("cursor on #%d, want #3 where it moved", flat[m.prSel].Number)
+	}
+}
+
+// keptModel is a PR view whose cursor sat on #2 when it merged: #1 and #2 in
+// one repo, #3 in an older one, so the kept row has a row on either side.
+func keptModel(t *testing.T) Model {
+	t.Helper()
+	third := prState(3, core.PROpen, 30)
+	third.Repo = "o/older"
+	m := prsModel(t, prState(1, core.PROpen, 5), prState(2, core.PROpen, 10), third)
+	m.filter.Focus()
+	m.prSel = 1
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRMerged }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 2, 3}) || m.prSel != 1 {
+		t.Fatalf("setup: listed %v prSel %d, want #2 kept at 1", got, m.prSel)
+	}
+	return m
+}
+
+// The kept row goes only when the cursor leaves it or the list is rebuilt —
+// never on a key that does neither, which would slide a neighbour under M-c.
+func TestKeptPRLeavesWithTheCursor(t *testing.T) {
+	alt := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true} }
+	for name, k := range map[string]tea.KeyMsg{
+		"left": {Type: tea.KeyLeft}, "tab": {Type: tea.KeyTab}, "pgdown": {Type: tea.KeyPgDown},
+		"alt+d": alt('d'),
+	} {
+		m := keptModel(t)
+		next, _ := m.Update(k)
+		if got := next.(Model); got.selectedPR() != prKey("wawafertility/infrastructure", 2) {
+			t.Errorf("%s: cursor on %q over %v, want the kept #2", name, got.selectedPR(), listed(got))
+		}
+	}
+
+	leaves := map[string]func(Model) Model{
+		"down": func(m Model) Model { n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyDown}); return n.(Model) },
+		"typing": func(m Model) Model {
+			n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+			return n.(Model)
+		},
+		"esc": func(m Model) Model {
+			m.filter.SetValue("pr")
+			n, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyEsc})
+			return n.(Model)
+		},
+		"M-A twice": func(m Model) Model {
+			n, _ := m.updatePRs(keyScope)
+			n, _ = n.(Model).updatePRs(keyScope)
+			return n.(Model)
+		},
+		"M-p": func(m Model) Model { n, _ := m.Update(alt('p')); return n.(Model) },
+	}
+	for name, leave := range leaves {
+		if got := leave(keptModel(t)); got.lists(prKey("wawafertility/infrastructure", 2)) {
+			t.Errorf("%s: merged #2 still listed: %v", name, listed(got))
+		}
+	}
+	// Leaving by a move holds the cursor on the row it moved to.
+	m := leaves["down"](keptModel(t))
+	if got := m.selectedPR(); got != prKey("o/older", 3) {
+		t.Errorf("down: cursor on %q, want #3", got)
+	}
+}
+
+// Reopening a kept closed PR keeps the cursor on it; if the reopen fails and
+// it closes again, it is still the row under the cursor, not one left listed
+// while the cursor is elsewhere.
+func TestReopeningAKeptPRKeepsTheCursorOnIt(t *testing.T) {
+	kept := prKey("wawafertility/infrastructure", 2)
+	m := keptModel(t)
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRClosed }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	next, cmd := next.(Model).updatePRs(keyOpen)
+	m = next.(Model)
+	if cmd == nil || m.selectedPR() != kept {
+		t.Fatalf("M-o on the kept row: cmd=%v cursor on %q, want a reopen sent and #2 selected", cmd != nil, m.selectedPR())
+	}
+	// The reopen fails, and the next re-read puts it back to closed.
+	next, _ = m.Update(prMutatedMsg{slug: "s", repo: "wawafertility/infrastructure", number: 2, err: errors.New("denied")})
+	next, _ = next.(Model).Update(cacheTickMsg{})
+	if m = next.(Model); m.selectedPR() != kept {
+		t.Errorf("after a failed reopen: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
+	}
+}
+
+// The cursor's PR is read before a state change touches what is listed: a
+// stale kept PR above the cursor that M-c releases must not shift the rows
+// and hand the cursor to the neighbour below.
+func TestActingReadsTheCursorBeforeTheListChanges(t *testing.T) {
+	stale, newest := prState(1, core.PRMerged, 2), prState(4, core.PROpen, 1)
+	stale.Repo, newest.Repo = "o/a", "o/a"
+	m := prsModel(t, stale, newest, prState(2, core.PROpen, 10), prState(3, core.PROpen, 20))
+	m.prKept = prKey("o/a", 1)
+	m.prSel = 2
+	if got := listed(m); !reflect.DeepEqual(got, []int{4, 1, 2, 3}) {
+		t.Fatalf("setup: listed %v, want the stale #1 kept above #2", got)
+	}
+	next, _ := m.updatePRs(keyClose)
+	if m = next.(Model); m.selectedPR() != prKey("wawafertility/infrastructure", 2) {
+		t.Errorf("after M-c on #2: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
+	}
+}
+
+// A kept PR that leaves the cache (its worktree removed, say) is no longer
+// kept: if it comes back, it is not listed while the cursor is elsewhere.
+func TestKeptPRGoneFromTheCacheIsLetGo(t *testing.T) {
+	m := keptModel(t)
+	var gone core.PR
+	if err := core.Update(func(s *core.State) {
+		prs := s.Find("s").PRs
+		gone = prs[1]
+		s.Find("s").PRs = append(prs[:1:1], prs[2])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	if m = next.(Model); m.prKept != "" {
+		t.Errorf("#2 left the cache, still kept as %q", m.prKept)
+	}
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs = append(s.Find("s").PRs, gone) }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ = m.Update(cacheTickMsg{})
+	if m = next.(Model); m.lists(prKey("wawafertility/infrastructure", 2)) {
+		t.Errorf("merged #2 back in the cache is listed away from the cursor (on %q): %v", m.selectedPR(), listed(m))
 	}
 }

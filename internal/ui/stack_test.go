@@ -267,7 +267,7 @@ func TestRepoSectionsSortByState(t *testing.T) {
 	active := prState(2, core.PROpen, 90)
 	active.Repo = "o/has-open"
 
-	ws := &core.Workspace{Slug: "s", Session: "s", PRs: []core.PR{quiet, active}}
+	ws := &core.Workspace{Slug: "s", Session: "s", PRs: []core.PR{quiet, active}, PRsAll: true}
 	m := Model{w: 120, curWS: ws, filter: textinput.New(), wt: map[string][]core.Worktree{}}
 	groups := m.visiblePRs()
 	if len(groups) != 2 || groups[0].repo != "o/has-open" {

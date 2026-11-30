@@ -96,6 +96,7 @@ type Model struct {
 	confirmSwap  bool            // the confirm is for a swap of focusWS, not a delete
 	swapTo       agent.Kind      // the agent the swap hands focusWS to (Tab cycles)
 	prPending    map[string]bool // PRs (repo#num) with a state change in flight
+	prKept       string          // the cursor's PR (repo#num), listed even if the active view would hide it
 
 	err  string
 	note string // transient positive feedback (e.g. "copied link")
@@ -398,18 +399,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 	case cacheTickMsg:
-		// The cache can reorder the list; the cursor stays on its PR.
-		flat := m.flatPRs()
-		var held string
-		if m.prSel >= 0 && m.prSel < len(flat) {
-			held = prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
-		}
-		m.applyCache(core.Load())
-		for i, pr := range m.flatPRs() {
-			if prKey(pr.Repo, pr.Number) == held {
-				m.prSel = i
-			}
-		}
+		m.refreshPRs(core.Load())
 		return m, cacheTickCmd()
 	case wtFreshMsg:
 		m.wtLoading = false
@@ -424,17 +414,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.err = ""
-		// Reconcile to the re-queried ground-truth PR (match by repo+number).
-		for i := range m.all {
-			if m.all[i].Slug != msg.slug {
-				continue
-			}
-			for j := range m.all[i].PRs {
-				if m.all[i].PRs[j].Repo == msg.pr.Repo && m.all[i].PRs[j].Number == msg.pr.Number {
-					m.all[i].PRs[j] = msg.pr
+		// Reconcile to the re-queried ground-truth PR (match by repo+number),
+		// which can re-sort it; the cursor stays on its PR.
+		m.keepPRCursor(func() {
+			for i := range m.all {
+				if m.all[i].Slug != msg.slug {
+					continue
+				}
+				for j := range m.all[i].PRs {
+					if m.all[i].PRs[j].Repo == msg.pr.Repo && m.all[i].PRs[j].Number == msg.pr.Number {
+						m.all[i].PRs[j] = msg.pr
+					}
 				}
 			}
-		}
+		})
 		return m, nil
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -462,7 +455,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.intent.Focus()
 			return m, textarea.Blink
 		case "alt+p":
-			m.prSel = 0
+			m.prSel, m.prKept = 0, ""
 			m.screen = scrPRs
 			m.filter.SetValue("")
 			m.filter.Focus()
@@ -515,6 +508,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.String() == "alt+P" && m.screen != scrActive {
 			// M-P focuses a Spaces row; anywhere else a text field would type "P".
+			return m, nil
+		}
+		if msg.String() == "alt+A" && m.screen != scrPRs {
+			// M-A switches the PR view between all and active; anywhere else a
+			// text field would type "A".
 			return m, nil
 		}
 		switch m.screen {
@@ -593,7 +591,7 @@ func (m Model) screenFooter() string {
 	case scrNew:
 		return hintStyle.Render("↵ start (background)  ·  ⌥↵ start & open  ·  tab switch agent  ·  ^j newline  ·  esc close")
 	case scrPRs:
-		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-y copy")
+		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-y copy", "M-A all/active")
 	case scrWorktrees:
 		return m.footer("shell")
 	case scrConfirm:
@@ -743,10 +741,17 @@ func (m Model) reactivate(w core.Workspace) (tea.Model, tea.Cmd) {
 
 // setPinned pins or unpins a space in the state file.
 func setPinned(slug string, pinned bool) error {
+	return updateSpace(slug, func(w *core.Workspace) { w.Pinned = pinned })
+}
+
+// updateSpace changes one space in the state file — an error, not a change
+// saved for nothing, if the space was deleted since the overlay opened.
+func updateSpace(slug string, change func(*core.Workspace)) error {
 	found := false
 	err := core.Update(func(s *core.State) {
 		if w := s.Find(slug); w != nil {
-			found, w.Pinned = true, pinned
+			found = true
+			change(w)
 		}
 	})
 	if err == nil && !found {

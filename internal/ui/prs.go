@@ -8,6 +8,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vyrwu/atelier/internal/core"
 	"github.com/vyrwu/atelier/internal/forge"
@@ -94,9 +96,12 @@ func savePR(slug string, pr core.PR) error {
 	})
 }
 
-// prGroup is a repo section in the PR view.
+// prGroup is a repo section in the PR view. prs is every PR of the repo that
+// matches the filter — what the header counts, shown or not — and entries the
+// rows actually listed.
 type prGroup struct {
 	repo    string
+	prs     []core.PR
 	entries []prEntry
 }
 
@@ -261,7 +266,9 @@ func newestIn(prs []core.PR) time.Time {
 }
 
 // visiblePRs applies the filter and groups the current space's PRs by repo, repo
-// sections and entries newest-first by PR creation time.
+// sections and entries newest-first by PR creation time. Unless the space has
+// chosen all (M-A), only open and draft PRs are listed — and the one kept
+// under the cursor (prKept) — and a repo with none of those is left out.
 func (m Model) visiblePRs() []prGroup {
 	if m.curWS == nil {
 		return nil
@@ -280,7 +287,14 @@ func (m Model) visiblePRs() []prGroup {
 	}
 	groups := make([]prGroup, 0, len(order))
 	for _, r := range order {
-		groups = append(groups, prGroup{repo: r, entries: stackOrder(byRepo[r])})
+		shown := byRepo[r]
+		if !m.curWS.PRsAll {
+			shown = m.activePRs(shown)
+		}
+		if len(shown) == 0 {
+			continue
+		}
+		groups = append(groups, prGroup{repo: r, prs: byRepo[r], entries: stackOrder(shown)})
 	}
 	// Repo sections follow the same rule as the rows inside them: the repo with
 	// something still open comes before one that is all merged.
@@ -292,6 +306,31 @@ func (m Model) visiblePRs() []prGroup {
 		return groups[i].entries[0].pr.CreatedAt.After(groups[j].entries[0].pr.CreatedAt)
 	})
 	return groups
+}
+
+// prsActive reports whether the current space lists only its active PRs.
+func (m Model) prsActive() bool { return m.curWS == nil || !m.curWS.PRsAll }
+
+// withFinished is m listing merged and closed PRs too.
+func (m Model) withFinished() Model {
+	if m.curWS != nil {
+		w := *m.curWS
+		w.PRsAll = true
+		m.curWS = &w
+	}
+	return m
+}
+
+// activePRs is the PRs still open or in draft, and the one kept under the
+// cursor (prKept).
+func (m Model) activePRs(prs []core.PR) []core.PR {
+	var out []core.PR
+	for _, pr := range prs {
+		if pr.State == core.PROpen || pr.State == core.PRDraft || prKey(pr.Repo, pr.Number) == m.prKept {
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 // flatPRs is the visible PRs in display order — the index space prSel navigates.
@@ -330,11 +369,13 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+k":
 		if m.prSel > 0 {
 			m.prSel--
+			m.releasePR()
 		}
 		return m, nil
 	case "down", "ctrl+j":
 		if m.prSel < len(flat)-1 {
 			m.prSel++
+			m.releasePR()
 		}
 		return m, nil
 	case "enter":
@@ -363,16 +404,33 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.mutatePR(pr, core.PRClosed)
 		}
 		return m, nil
+	case "alt+A":
+		// Saved on the space, so it lists the same way the next time it opens.
+		if m.curWS == nil {
+			return m, nil
+		}
+		all := !m.curWS.PRsAll
+		if err := updateSpace(m.curWS.Slug, func(w *core.Workspace) { w.PRsAll = all }); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		m.err = ""
+		m.keepPRCursor(func() { m.curWS.PRsAll, m.prKept = all, "" })
+		return m, nil
 	case "esc":
 		if m.filter.Value() != "" {
 			m.filter.SetValue("")
-			m.prSel = 0
+			m.prSel, m.prKept = 0, ""
 			return m, nil
 		}
 		return m, tea.Quit
 	default:
+		before := m.filter.Value()
 		var cmd tea.Cmd
 		m.filter, cmd = m.filter.Update(msg)
+		if m.filter.Value() != before {
+			m.prKept = "" // a new list; a key that only moves the caret keeps it
+		}
 		if m.prSel >= len(m.flatPRs()) {
 			m.prSel = 0
 		}
@@ -392,9 +450,80 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 		return m, nil // already there
 	}
 	m.err = ""
-	m.setPRStateLocal(pr.Repo, pr.Number, target) // optimistic: flip now
+	// Optimistic: flip now, with the cursor kept on the PR as it re-sorts —
+	// listed even if the active view would hide it now (closed), so the change
+	// shows in flight until the cursor moves on.
+	m.keepPRCursor(func() {
+		m.prKept = prKey(pr.Repo, pr.Number)
+		m.setPRStateLocal(pr.Repo, pr.Number, target)
+	})
 	m.prPending[prKey(pr.Repo, pr.Number)] = true
 	return m, setPRStateCmd(m.curWS.Slug, pr, target)
+}
+
+// keepPRCursor runs change and keeps the cursor on the PR it was on. If that PR
+// is no longer listed, the cursor stays where it was, moved up onto the last
+// row if the list got shorter than that.
+func (m *Model) keepPRCursor(change func()) {
+	held := m.selectedPR()
+	change()
+	for i, pr := range m.flatPRs() {
+		if prKey(pr.Repo, pr.Number) == held {
+			m.prSel = i
+			return
+		}
+	}
+	m.clampPRSel()
+}
+
+// refreshPRs re-reads the cache, keeping the cursor on its PR — even one that
+// merged or closed out of the active view, which stays listed (prKept) until
+// the cursor leaves it, so a merge landing never slides a neighbour under M-c.
+func (m *Model) refreshPRs(st *core.State) {
+	held := m.selectedPR()
+	m.keepPRCursor(func() {
+		m.applyCache(st)
+		// Only the cursor's PR is kept, and only while the cache still has it:
+		// a stale key would bring its PR back away from the cursor.
+		m.prKept = held
+		if !m.lists(held) {
+			m.prKept = ""
+		}
+	})
+}
+
+// selectedPR is the key (repo#num) of the PR under the cursor, or "".
+func (m Model) selectedPR() string {
+	if flat := m.flatPRs(); m.prSel >= 0 && m.prSel < len(flat) {
+		return prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
+	}
+	return ""
+}
+
+// lists reports whether the PR view shows the PR with this key.
+func (m Model) lists(key string) bool {
+	for _, pr := range m.flatPRs() {
+		if prKey(pr.Repo, pr.Number) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// releasePR lets the active view drop the PR it kept, now that the cursor
+// has moved off it, holding the cursor on the PR it moved to.
+func (m *Model) releasePR() {
+	if m.prKept != "" {
+		m.keepPRCursor(func() { m.prKept = "" })
+	}
+}
+
+// clampPRSel moves the cursor up onto the last row when the list got shorter
+// than where it was.
+func (m *Model) clampPRSel() {
+	if n := len(m.flatPRs()); m.prSel >= n {
+		m.prSel = max(n-1, 0)
+	}
 }
 
 // setPRStateLocal flips a PR's state in the in-memory model (optimistic update),
@@ -411,22 +540,32 @@ func (m Model) setPRStateLocal(repo string, number int, state core.PRState) {
 
 func (m Model) viewPRs() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Pull requests"))
-	if m.curWS != nil {
-		b.WriteString("  " + dimStyle.Render(m.curWS.Title))
+	// The title line: the view, the space, and the all │ active switch at the
+	// rows' right edge. The space's title is cut to fit, since a line that
+	// wraps is one listHeight doesn't count and pushes the frame's top border
+	// off the popup. It is measured as lipgloss wraps it, which counts an
+	// emoji's variation selector where runewidth doesn't.
+	head, scope, w := titleStyle.Render("Pull requests"), m.prScope(), m.rowWidth()
+	if n := w - lipgloss.Width(head) - lipgloss.Width(scope) - 4; m.curWS != nil && n > 0 {
+		head += "  " + dimStyle.Render(ansi.Truncate(m.curWS.Title, n, "…"))
 	}
-	b.WriteString("\n")
+	pad := max(w-lipgloss.Width(head)-lipgloss.Width(scope), 2)
+	b.WriteString(head + strings.Repeat(" ", pad) + scope + "\n")
 	b.WriteString(m.filter.View())
 	b.WriteString("\n\n")
 
 	groups := m.visiblePRs()
-	if len(groups) == 0 {
+	switch {
+	case len(groups) > 0:
+	case m.prsActive() && len(m.withFinished().visiblePRs()) > 0:
+		b.WriteString(dimStyle.Render("  nothing open — M-A shows merged and closed too\n"))
+	default:
 		b.WriteString(dimStyle.Render("  no pull requests yet — they appear when the agent opens them\n"))
 	}
 	var lines []string
 	selLine, i := 0, 0
 	for _, g := range groups {
-		lines = append(lines, repoStyle.Render(g.repo))
+		lines = append(lines, m.renderRepoHeader(g))
 		for _, e := range g.entries {
 			if i == m.prSel {
 				selLine = len(lines)
@@ -443,6 +582,34 @@ func (m Model) viewPRs() string {
 		b.WriteString("\n" + lipglossWarn(m.err))
 	}
 	return b.String()
+}
+
+// renderRepoHeader: the repo's name, and its PR counts by state right-aligned
+// with the rows' trailers — the same badges as a space's row in M-s.
+func (m Model) renderRepoHeader(g prGroup) string {
+	counts := strings.Join(prBadges(g.prs), " ")
+	w := m.rowWidth()
+	name := repoStyle.Render(truncate(g.repo, max(w-visibleWidth(counts)-2, minEntryWidth)))
+	if counts == "" {
+		return name
+	}
+	pad := w - visibleWidth(name) - visibleWidth(counts)
+	if pad < 2 {
+		pad = 2
+	}
+	return name + strings.Repeat(" ", pad) + counts
+}
+
+// prScope is the PR view's all │ active switch: the space's choice lit, the
+// other faint, so which PRs are listed is never left to be inferred.
+func (m Model) prScope() string {
+	all, active := faintStyle.Render("all"), faintStyle.Render("active")
+	if m.prsActive() {
+		active = titleStyle.Render("active")
+	} else {
+		all = titleStyle.Render("all")
+	}
+	return all + faintStyle.Render(" │ ") + active
 }
 
 // prLink formats a PR as a Markdown hyperlink — the title as the link text — so

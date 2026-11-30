@@ -151,10 +151,15 @@ then, or until the space is deleted, and survives a trip through the Trash.
 |---|---|
 | Spaces | `Enter` open · `M-P` focus or unfocus · `M-x` swap agent · `M-d` retire to Trash |
 | Trash | `Enter` restore · `M-d` delete permanently |
-| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-y` copy link |
+| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-y` copy link · `M-A` all, or active only |
 | Worktrees | `Enter` shell in the worktree |
 | New | `Enter` start · `Alt-Enter` start and switch · `Tab` next agent · `Ctrl-j` newline |
 | Swap | `y` swap · `n` cancel · `Tab` next agent (choose the current one for a fresh conversation) |
+
+Pull requests are grouped by repository, each header counting its PRs by
+state. Only open and draft PRs are listed at first; `M-A` (Alt-Shift-a) shows
+the merged and closed ones too, and `M-A` again hides them. The `all │ active`
+switch in the title line shows which is on, and each space keeps its choice.
 
 In a PR's diff window, `M-e` opens its checks; in its checks window, `M-d` goes
 back to the diff.
