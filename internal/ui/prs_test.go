@@ -564,3 +564,21 @@ func TestReopeningAKeptPRKeepsTheCursorOnIt(t *testing.T) {
 		t.Errorf("after a failed reopen: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
 	}
 }
+
+// The cursor's PR is read before a state change touches what is listed: a
+// stale kept PR above the cursor that M-c releases must not shift the rows
+// and hand the cursor to the neighbour below.
+func TestActingReadsTheCursorBeforeTheListChanges(t *testing.T) {
+	stale, newest := prState(1, core.PRMerged, 2), prState(4, core.PROpen, 1)
+	stale.Repo, newest.Repo = "o/a", "o/a"
+	m := prsModel(t, stale, newest, prState(2, core.PROpen, 10), prState(3, core.PROpen, 20))
+	m.prKept = prKey("o/a", 1)
+	m.prSel = 2
+	if got := listed(m); !reflect.DeepEqual(got, []int{4, 1, 2, 3}) {
+		t.Fatalf("setup: listed %v, want the stale #1 kept above #2", got)
+	}
+	next, _ := m.updatePRs(keyClose)
+	if m = next.(Model); m.selectedPR() != prKey("wawafertility/infrastructure", 2) {
+		t.Errorf("after M-c on #2: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
+	}
+}

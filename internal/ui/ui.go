@@ -96,7 +96,7 @@ type Model struct {
 	confirmSwap  bool            // the confirm is for a swap of focusWS, not a delete
 	swapTo       agent.Kind      // the agent the swap hands focusWS to (Tab cycles)
 	prPending    map[string]bool // PRs (repo#num) with a state change in flight
-	prKept       string          // a finished PR (repo#num) the active view keeps under the cursor
+	prKept       string          // a PR (repo#num) listed under the cursor though the active view would hide it
 
 	err  string
 	note string // transient positive feedback (e.g. "copied link")
