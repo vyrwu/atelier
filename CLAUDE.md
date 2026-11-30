@@ -158,7 +158,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   queries GitHub; it re-reads the cache every second, keeping the cursor on its
   PR. Worktree freshness is computed off the path that builds the model.
 - Repo headers count the section's PRs by state with the Spaces badges
-  (`prBadges`): the PRs the filter matches, including any `M-A` hides.
+  (`prBadges`): the PRs the filter matches, including those the active view
+  hides. A PR that merges or closes under the cursor stays listed until the
+  cursor leaves it, so `M-c` never lands on a neighbour.
   PR rows name their base; stacked PRs (one's base is another's head) render as
   a contiguous run, base first, joined by a gutter line — derived per render,
   never stored. Rows are ordered open · draft · merged · closed, newest first; a

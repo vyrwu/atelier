@@ -409,3 +409,38 @@ func TestActiveTitleStaysOneLine(t *testing.T) {
 		}
 	}
 }
+
+// A PR that merges under the cursor stays listed there, merged, so M-c can't
+// land on the neighbour that would slide into its row. Once the cursor moves
+// off it, the active view lets it go and the cursor stays where it moved.
+func TestMergeUnderTheCursorKeepsIt(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PROpen, 30))
+	m.prSel = 1
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRMerged }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if flat := m.flatPRs(); m.prSel >= len(flat) || flat[m.prSel].Number != 2 {
+		t.Fatalf("after the merge landed: prSel=%d over %v, want #2 still selected", m.prSel, listed(m))
+	}
+	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true})
+	if cmd != nil || !strings.Contains(next.(Model).err, "merged") {
+		t.Errorf("M-c on the merged row: cmd=%v err=%q, want the merged notice and nothing sent", cmd != nil, next.(Model).err)
+	}
+	// It stays through later ticks while the cursor is on it.
+	next, _ = m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if !m.lists(prKey("wawafertility/infrastructure", 2)) {
+		t.Fatalf("a later tick dropped the merged #2 from under the cursor: %v", listed(m))
+	}
+
+	next, _ = m.updatePRs(tea.KeyMsg{Type: tea.KeyUp})
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{1, 3}) {
+		t.Errorf("after moving off: listed %v, want [1 3]", got)
+	}
+	if flat := m.flatPRs(); flat[m.prSel].Number != 3 {
+		t.Errorf("cursor on #%d, want #3 where it moved", flat[m.prSel].Number)
+	}
+}

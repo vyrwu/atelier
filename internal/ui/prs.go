@@ -289,7 +289,7 @@ func (m Model) visiblePRs() []prGroup {
 	for _, r := range order {
 		shown := byRepo[r]
 		if !m.curWS.PRsAll {
-			shown = activePRs(shown)
+			shown = m.activePRs(shown)
 		}
 		if len(shown) == 0 {
 			continue
@@ -321,11 +321,12 @@ func (m Model) withFinished() Model {
 	return m
 }
 
-// activePRs is the PRs still open or in draft.
-func activePRs(prs []core.PR) []core.PR {
+// activePRs is the PRs still open or in draft, and the one kept under the
+// cursor (prKept).
+func (m Model) activePRs(prs []core.PR) []core.PR {
 	var out []core.PR
 	for _, pr := range prs {
-		if pr.State == core.PROpen || pr.State == core.PRDraft {
+		if pr.State == core.PROpen || pr.State == core.PRDraft || prKey(pr.Repo, pr.Number) == m.prKept {
 			out = append(out, pr)
 		}
 	}
@@ -368,11 +369,13 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+k":
 		if m.prSel > 0 {
 			m.prSel--
+			m.releasePR()
 		}
 		return m, nil
 	case "down", "ctrl+j":
 		if m.prSel < len(flat)-1 {
 			m.prSel++
+			m.releasePR()
 		}
 		return m, nil
 	case "enter":
@@ -412,18 +415,19 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.err = ""
-		m.keepPRCursor(func() { m.curWS.PRsAll = all })
+		m.keepPRCursor(func() { m.curWS.PRsAll, m.prKept = all, "" })
 		return m, nil
 	case "esc":
 		if m.filter.Value() != "" {
 			m.filter.SetValue("")
-			m.prSel = 0
+			m.prSel, m.prKept = 0, ""
 			return m, nil
 		}
 		return m, tea.Quit
 	default:
 		var cmd tea.Cmd
 		m.filter, cmd = m.filter.Update(msg)
+		m.prKept = ""
 		if m.prSel >= len(m.flatPRs()) {
 			m.prSel = 0
 		}
@@ -454,10 +458,7 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 // is no longer listed, the cursor stays where it was, moved up onto the last
 // row if the list got shorter than that.
 func (m *Model) keepPRCursor(change func()) {
-	var held string
-	if flat := m.flatPRs(); m.prSel >= 0 && m.prSel < len(flat) {
-		held = prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
-	}
+	held := m.selectedPR()
 	change()
 	for i, pr := range m.flatPRs() {
 		if prKey(pr.Repo, pr.Number) == held {
@@ -466,6 +467,45 @@ func (m *Model) keepPRCursor(change func()) {
 		}
 	}
 	m.clampPRSel()
+}
+
+// refreshPRs re-reads the cache, keeping the cursor on its PR — even one that
+// merged or closed out of the active view, which stays listed (prKept) until
+// the cursor leaves it, so a merge landing never slides a neighbour under M-c.
+func (m *Model) refreshPRs(st *core.State) {
+	held := m.selectedPR()
+	m.keepPRCursor(func() {
+		m.applyCache(st)
+		if held != "" && !m.lists(held) {
+			m.prKept = held
+		}
+	})
+}
+
+// selectedPR is the key (repo#num) of the PR under the cursor, or "".
+func (m Model) selectedPR() string {
+	if flat := m.flatPRs(); m.prSel >= 0 && m.prSel < len(flat) {
+		return prKey(flat[m.prSel].Repo, flat[m.prSel].Number)
+	}
+	return ""
+}
+
+// lists reports whether the PR view shows the PR with this key.
+func (m Model) lists(key string) bool {
+	for _, pr := range m.flatPRs() {
+		if prKey(pr.Repo, pr.Number) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// releasePR lets the active view drop the PR it kept, now that the cursor
+// has moved off it, holding the cursor on the PR it moved to.
+func (m *Model) releasePR() {
+	if m.prKept != "" {
+		m.keepPRCursor(func() { m.prKept = "" })
+	}
 }
 
 // clampPRSel moves the cursor up onto the last row when the list got shorter
