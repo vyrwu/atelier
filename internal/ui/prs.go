@@ -267,8 +267,8 @@ func newestIn(prs []core.PR) time.Time {
 
 // visiblePRs applies the filter and groups the current space's PRs by repo, repo
 // sections and entries newest-first by PR creation time. Unless the space has
-// chosen all (M-A), only open and draft PRs are listed, and a repo with none
-// of those is left out.
+// chosen all (M-A), only open and draft PRs are listed — and the one kept
+// under the cursor (prKept) — and a repo with none of those is left out.
 func (m Model) visiblePRs() []prGroup {
 	if m.curWS == nil {
 		return nil
