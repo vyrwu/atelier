@@ -483,8 +483,11 @@ func (m *Model) refreshPRs(st *core.State) {
 	held := m.selectedPR()
 	m.keepPRCursor(func() {
 		m.applyCache(st)
+		// Only the cursor's PR is kept, and only while the cache still has it:
+		// a stale key would bring its PR back away from the cursor.
+		m.prKept = held
 		if !m.lists(held) {
-			m.prKept = held
+			m.prKept = ""
 		}
 	})
 }

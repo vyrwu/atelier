@@ -162,8 +162,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   hides. A PR whose state changes under the cursor — on a cache re-read, or by
   `M-o`/`M-c` — keeps the cursor as it re-sorts, and stays listed (`prKept`)
   even if the active view would hide it, until the cursor leaves it, the filter
-  text changes, or `M-A`/`M-p` rebuild the list. A neighbour never slides
-  under `M-c`.
+  text changes, or `M-A`/`M-p` rebuild the list — so a state change never
+  slides a neighbour under `M-c`. A PR that leaves the cache, or stops
+  matching the filter, still gives up its row, as before.
   PR rows name their base; stacked PRs (one's base is another's head) render as
   a contiguous run, base first, joined by a gutter line — derived per render,
   never stored. Rows are ordered open · draft · merged · closed, newest first; a

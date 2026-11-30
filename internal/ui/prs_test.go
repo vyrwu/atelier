@@ -582,3 +582,28 @@ func TestActingReadsTheCursorBeforeTheListChanges(t *testing.T) {
 		t.Errorf("after M-c on #2: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
 	}
 }
+
+// A kept PR that leaves the cache (its worktree removed, say) is no longer
+// kept: if it comes back, it is not listed while the cursor is elsewhere.
+func TestKeptPRGoneFromTheCacheIsLetGo(t *testing.T) {
+	m := keptModel(t)
+	var gone core.PR
+	if err := core.Update(func(s *core.State) {
+		prs := s.Find("s").PRs
+		gone = prs[1]
+		s.Find("s").PRs = append(prs[:1:1], prs[2])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.Update(cacheTickMsg{})
+	if m = next.(Model); m.prKept != "" {
+		t.Errorf("#2 left the cache, still kept as %q", m.prKept)
+	}
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs = append(s.Find("s").PRs, gone) }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ = m.Update(cacheTickMsg{})
+	if m = next.(Model); m.lists(prKey("wawafertility/infrastructure", 2)) {
+		t.Errorf("merged #2 back in the cache is listed away from the cursor (on %q): %v", m.selectedPR(), listed(m))
+	}
+}
