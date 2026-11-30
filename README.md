@@ -261,9 +261,11 @@ tmux -L atelier               atelier's own server; your tmux is untouched
   after each turn or every 15 minutes. `~` marks a reading that may be out of
   date; `—` means unknown. Grok reads the account balance behind its native `/usage` view once a
   minute through the CLI's ACP billing endpoint, including on Grok Build 1.0.70.
-  Antigravity shows the percentage spent for each reported quota window. At 90%
-  spent, it also shows the time until reset. Readings come from a running `agy`
-  session and switch when it reports a different account. Unknown or expired
+  Antigravity shows the percentage spent for each reported quota window,
+  labelled by length like Claude's (`5h`, `7d`) and by model family when it
+  reports more than one; a window of unknown length keeps its native name.
+  At 90% spent, it also shows the time until reset. Readings come from a
+  running `agy` session and switch when it reports a different account. Unknown or expired
   windows show `—`.
   Token counts are never treated as subscription quotas.
 - **Codex runs without its sandbox and approval prompts.** A worktree's git
