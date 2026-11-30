@@ -266,8 +266,9 @@ func newestIn(prs []core.PR) time.Time {
 }
 
 // visiblePRs applies the filter and groups the current space's PRs by repo, repo
-// sections and entries newest-first by PR creation time. With M-A on, only
-// open and draft PRs are listed, and a repo with none of those is left out.
+// sections and entries newest-first by PR creation time. Unless the space has
+// chosen all (M-A), only open and draft PRs are listed, and a repo with none
+// of those is left out.
 func (m Model) visiblePRs() []prGroup {
 	if m.curWS == nil {
 		return nil
@@ -287,7 +288,7 @@ func (m Model) visiblePRs() []prGroup {
 	groups := make([]prGroup, 0, len(order))
 	for _, r := range order {
 		shown := byRepo[r]
-		if m.curWS.PRsActive {
+		if !m.curWS.PRsAll {
 			shown = activePRs(shown)
 		}
 		if len(shown) == 0 {
@@ -308,13 +309,13 @@ func (m Model) visiblePRs() []prGroup {
 }
 
 // prsActive reports whether the current space lists only its active PRs.
-func (m Model) prsActive() bool { return m.curWS != nil && m.curWS.PRsActive }
+func (m Model) prsActive() bool { return m.curWS == nil || !m.curWS.PRsAll }
 
 // withFinished is m listing merged and closed PRs too.
 func (m Model) withFinished() Model {
 	if m.curWS != nil {
 		w := *m.curWS
-		w.PRsActive = false
+		w.PRsAll = true
 		m.curWS = &w
 	}
 	return m
@@ -405,13 +406,13 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.curWS == nil {
 			return m, nil
 		}
-		active := !m.curWS.PRsActive
-		if err := updateSpace(m.curWS.Slug, func(w *core.Workspace) { w.PRsActive = active }); err != nil {
+		all := !m.curWS.PRsAll
+		if err := updateSpace(m.curWS.Slug, func(w *core.Workspace) { w.PRsAll = all }); err != nil {
 			m.err = err.Error()
 			return m, nil
 		}
 		m.err = ""
-		m.keepPRCursor(func() { m.curWS.PRsActive = active })
+		m.keepPRCursor(func() { m.curWS.PRsAll = all })
 		return m, nil
 	case "esc":
 		if m.filter.Value() != "" {
