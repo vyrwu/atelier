@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -318,22 +319,49 @@ func TestActiveClampsAHiddenSelection(t *testing.T) {
 	}
 }
 
-// Closing the last row of the active list takes it off the list at once; the
-// cursor moves up onto a row that is still there instead of pointing past the end.
-func TestCloseInActiveViewKeepsACursor(t *testing.T) {
-	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
-	m.prSel = 1
+var (
+	keyOpen  = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}, Alt: true}
+	keyClose = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true}
+)
 
-	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true})
-	m = next.(Model)
-	if cmd == nil {
-		t.Fatal("M-c fired no state change")
+// M-o and M-c keep the cursor on the PR they act on wherever it re-sorts to,
+// so the next key acts on the same PR, never on one that slid into its row.
+func TestActingOnAPRKeepsTheCursorOnIt(t *testing.T) {
+	selected := func(m Model) int { return m.flatPRs()[m.prSel].Number }
+
+	// Ready for review: the draft re-sorts among the open PRs, newest first.
+	draft := prState(3, core.PRDraft, 5)
+	m := prsModel(t, prState(1, core.PROpen, 30), prState(2, core.PROpen, 40), draft)
+	m.prSel = 2
+	next, cmd := m.updatePRs(keyOpen)
+	if m = next.(Model); cmd == nil || selected(m) != 3 || !reflect.DeepEqual(listed(m), []int{3, 1, 2}) {
+		t.Errorf("M-o: cursor on #%d over %v, want #3 at the top", selected(m), listed(m))
 	}
-	if got := listed(m); !reflect.DeepEqual(got, []int{1}) {
-		t.Errorf("listed %v after closing #2, want [1]", got)
+	// GitHub's answer can re-sort it again; the cursor still follows.
+	next, _ = m.Update(prMutatedMsg{slug: "s", repo: draft.Repo, number: 3, pr: draft})
+	if m = next.(Model); selected(m) != 3 {
+		t.Errorf("reconciled back to draft: cursor on #%d over %v, want #3", selected(m), listed(m))
 	}
-	if m.prSel != 0 {
-		t.Errorf("prSel = %d, want 0", m.prSel)
+
+	// Closing in the full list sends the PR to the bottom, with the cursor.
+	m = prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PROpen, 30))
+	m.all[0].PRsAll = true
+	next, _ = m.updatePRs(keyClose)
+	if m = next.(Model); selected(m) != 1 || !reflect.DeepEqual(listed(m), []int{2, 3, 1}) {
+		t.Errorf("M-c in all: cursor on #%d over %v, want #1 at the bottom", selected(m), listed(m))
+	}
+
+	// Closing in the active view keeps the closed row under the cursor, its
+	// change in flight, until the cursor moves on.
+	m = prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
+	m.prSel = 1
+	next, _ = m.updatePRs(keyClose)
+	if m = next.(Model); selected(m) != 2 || !reflect.DeepEqual(listed(m), []int{1, 2}) {
+		t.Errorf("M-c in active: cursor on #%d over %v, want the closed #2 still under it", selected(m), listed(m))
+	}
+	next, _ = m.updatePRs(tea.KeyMsg{Type: tea.KeyUp})
+	if m = next.(Model); selected(m) != 1 || !reflect.DeepEqual(listed(m), []int{1}) {
+		t.Errorf("moved off: cursor on #%d over %v, want #1 alone", selected(m), listed(m))
 	}
 }
 
@@ -514,18 +542,25 @@ func TestKeptPRLeavesWithTheCursor(t *testing.T) {
 	}
 }
 
-// Reopening a kept closed PR lets it go: if the reopen fails and it closes
-// again, it is hidden rather than left listed with the cursor elsewhere.
-func TestActingOnAKeptPRReleasesIt(t *testing.T) {
+// Reopening a kept closed PR keeps the cursor on it; if the reopen fails and
+// it closes again, it is still the row under the cursor, not one left listed
+// while the cursor is elsewhere.
+func TestReopeningAKeptPRKeepsTheCursorOnIt(t *testing.T) {
+	kept := prKey("wawafertility/infrastructure", 2)
 	m := keptModel(t)
-	m.setPRStateLocal("wawafertility/infrastructure", 2, core.PRClosed)
-	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}, Alt: true})
-	m = next.(Model)
-	if cmd == nil || m.prKept != "" {
-		t.Fatalf("M-o on the kept row: cmd=%v prKept=%q, want a reopen sent and the row released", cmd != nil, m.prKept)
+	if err := core.Update(func(s *core.State) { s.Find("s").PRs[1].State = core.PRClosed }); err != nil {
+		t.Fatal(err)
 	}
-	m.setPRStateLocal("wawafertility/infrastructure", 2, core.PRClosed) // the reopen failed
-	if m.lists(prKey("wawafertility/infrastructure", 2)) {
-		t.Errorf("closed #2 still listed after a failed reopen: %v", listed(m))
+	next, _ := m.Update(cacheTickMsg{})
+	next, cmd := next.(Model).updatePRs(keyOpen)
+	m = next.(Model)
+	if cmd == nil || m.selectedPR() != kept {
+		t.Fatalf("M-o on the kept row: cmd=%v cursor on %q, want a reopen sent and #2 selected", cmd != nil, m.selectedPR())
+	}
+	// The reopen fails, and the next re-read puts it back to closed.
+	next, _ = m.Update(prMutatedMsg{slug: "s", repo: "wawafertility/infrastructure", number: 2, err: errors.New("denied")})
+	next, _ = next.(Model).Update(cacheTickMsg{})
+	if m = next.(Model); m.selectedPR() != kept {
+		t.Errorf("after a failed reopen: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
 	}
 }

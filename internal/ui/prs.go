@@ -450,12 +450,11 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 		return m, nil // already there
 	}
 	m.err = ""
-	// Optimistic: flip now. A PR acted on is listed, or hidden, by its new
-	// state, even one kept under the cursor; one closed while only active ones
-	// are listed leaves the list.
-	m.prKept = ""
-	m.setPRStateLocal(pr.Repo, pr.Number, target)
-	m.clampPRSel()
+	// Optimistic: flip now, with the cursor kept on the PR as it re-sorts —
+	// listed even if the active view would hide it now (closed), so the change
+	// shows in flight until the cursor moves on.
+	m.prKept = prKey(pr.Repo, pr.Number)
+	m.keepPRCursor(func() { m.setPRStateLocal(pr.Repo, pr.Number, target) })
 	m.prPending[prKey(pr.Repo, pr.Number)] = true
 	return m, setPRStateCmd(m.curWS.Slug, pr, target)
 }
