@@ -122,7 +122,8 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
 - PR view: `↵` opens the diff as a window, `M-e` its checks, `M-b` the
   browser, `M-o` reopens or marks a draft ready, `M-c` closes (nothing converts
   back to draft), `M-y` copies a Markdown link, `M-A` lists only open and
-  draft PRs (per overlay open, not stored; Shift, as `M-a` is the agent).
+  draft PRs (Shift, as `M-a` is the agent) — saved per space
+  (`Workspace.PRsActive`, in state; zero value = all).
   The diff is local `git diff <base>...HEAD` in the worktree on the PR's
   head branch in the PR's repo, after fetching the base (instant, offline, no
   size limit — GitHub's diff endpoint refuses past 20k lines); with no such

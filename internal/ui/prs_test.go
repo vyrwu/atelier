@@ -188,7 +188,16 @@ func TestSavePRWritesTheCache(t *testing.T) {
 	}
 }
 
-func prsModel(prs ...core.PR) Model {
+// prsModel is the PR view of one space, saved to a scratch state file so M-A
+// has a space to save its choice on.
+func prsModel(t *testing.T, prs ...core.PR) Model {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = append(s.Workspaces, core.Workspace{Slug: "s", Session: "s", PRs: prs})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	m := Model{w: 120, h: 40, screen: scrPRs, all: []core.Workspace{{Slug: "s", Session: "s", PRs: prs}},
 		prPending: map[string]bool{}, filter: textinput.New(), wt: map[string][]core.Worktree{}}
 	m.curWS = &m.all[0]
@@ -210,7 +219,7 @@ var keyActive = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}, Alt: true}
 func TestActiveHidesFinishedPRs(t *testing.T) {
 	gone := prState(4, core.PRMerged, 1)
 	gone.Repo = "o/all-merged"
-	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20),
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20),
 		prState(3, core.PRClosed, 30), prState(5, core.PRDraft, 40), gone)
 
 	if got := listed(m); len(got) != 5 {
@@ -238,12 +247,48 @@ func TestActiveHidesFinishedPRs(t *testing.T) {
 	}
 }
 
+// M-A is the space's choice: saved, so the PR view opens the same way next
+// time, and only for that space. A space that never chose lists every PR.
+func TestActiveIsSavedPerSpace(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20))
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = append(s.Workspaces, core.Workspace{Slug: "other", Session: "other"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if m.curWS.PRsActive {
+		t.Fatal("a new space lists only active PRs; want all")
+	}
+	next, _ := m.updatePRs(keyActive)
+	if st := core.Load(); !st.Find("s").PRsActive || st.Find("other").PRsActive {
+		t.Errorf("after M-A: s=%v other=%v, want only s active", st.Find("s").PRsActive, st.Find("other").PRsActive)
+	}
+	next, _ = next.(Model).updatePRs(keyActive)
+	if core.Load().Find("s").PRsActive || next.(Model).curWS.PRsActive {
+		t.Error("M-A again: still active, want all saved")
+	}
+}
+
+// A space deleted since the overlay opened gets an error, not a choice saved
+// for nothing, and its list is left as it was.
+func TestActiveOnAMissingSpace(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PRMerged, 20))
+	if err := core.Update(func(s *core.State) { s.Workspaces = nil }); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := m.updatePRs(keyActive)
+	got := next.(Model)
+	if !strings.Contains(got.err, "no longer exists") || got.curWS.PRsActive {
+		t.Errorf("err=%q PRsActive=%v, want the error and the list unchanged", got.err, got.curWS.PRsActive)
+	}
+}
+
 // Toggling keeps the cursor on its PR, even when hidden rows above it shift
 // its index: here a merged base under an open tip.
 func TestActiveKeepsTheSelection(t *testing.T) {
 	base := pr(10, "a", "main", 20)
 	base.State = core.PRMerged
-	m := prsModel(base, pr(11, "b", "a", 10))
+	m := prsModel(t, base, pr(11, "b", "a", 10))
 	m.prSel = 1
 	if listed(m)[1] != 11 {
 		t.Fatalf("setup: listed %v, want #11 second", listed(m))
@@ -263,7 +308,7 @@ func TestActiveKeepsTheSelection(t *testing.T) {
 // A selected PR that M-A hides takes the cursor with it no further than the
 // last row left, so an action never points past the end of the list.
 func TestActiveClampsAHiddenSelection(t *testing.T) {
-	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PRClosed, 30))
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20), prState(3, core.PRClosed, 30))
 	m.prSel = 2
 	next, _ := m.updatePRs(keyActive)
 	if m = next.(Model); m.prSel != 1 {
@@ -274,8 +319,8 @@ func TestActiveClampsAHiddenSelection(t *testing.T) {
 // Closing the last row of the active list takes it off the list at once; the
 // cursor moves up onto a row that is still there instead of pointing past the end.
 func TestCloseInActiveViewKeepsACursor(t *testing.T) {
-	m := prsModel(prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
-	m.prActive = true
+	m := prsModel(t, prState(1, core.PROpen, 10), prState(2, core.PROpen, 20))
+	m.all[0].PRsActive = true
 	m.prSel = 1
 
 	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}, Alt: true})
@@ -313,21 +358,21 @@ func TestRepoHeaderFitsTheRow(t *testing.T) {
 // M-A belongs to the PR view. Anywhere else it is swallowed, or a filter
 // would take it as an "A".
 func TestActiveKeyIsSwallowedOffThePRView(t *testing.T) {
-	m := prsModel(prState(1, core.PROpen, 10))
+	m := prsModel(t, prState(1, core.PROpen, 10))
 	m.screen = scrActive
 	m.filter.Focus()
 	next, _ := m.Update(keyActive)
 	got := next.(Model)
-	if got.filter.Value() != "" || got.prActive {
-		t.Errorf("M-A in Spaces: filter=%q prActive=%v, want it swallowed", got.filter.Value(), got.prActive)
+	if got.filter.Value() != "" || got.curWS.PRsActive {
+		t.Errorf("M-A in Spaces: filter=%q PRsActive=%v, want it swallowed", got.filter.Value(), got.curWS.PRsActive)
 	}
 }
 
 // Active mode blames itself for an empty list only when showing finished PRs
 // would fill it — not when the filter matches nothing at all.
 func TestActiveEmptyStateNamesTheCause(t *testing.T) {
-	m := prsModel(prState(1, core.PRMerged, 10))
-	m.prActive = true
+	m := prsModel(t, prState(1, core.PRMerged, 10))
+	m.all[0].PRsActive = true
 	if v := ansiRe.ReplaceAllString(m.viewPRs(), ""); !strings.Contains(v, "M-A shows merged") {
 		t.Errorf("only merged PRs: want the M-A hint, got %q", v)
 	}
@@ -345,8 +390,8 @@ func TestActiveTitleStaysOneLine(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		prs = append(prs, prState(i, core.PROpen, i))
 	}
-	m := prsModel(prs...)
-	m.w, m.h, m.prActive = 64, 30, true
+	m := prsModel(t, prs...)
+	m.w, m.h, m.all[0].PRsActive = 64, 30, true
 	// Wide characters take two cells each, and an emoji's variation selector
 	// widens it in lipgloss's count: a cut by runes would still wrap.
 	for _, title := range []string{

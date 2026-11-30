@@ -158,7 +158,8 @@ then, or until the space is deleted, and survives a trip through the Trash.
 
 Pull requests are grouped by repository, each header counting its PRs by
 state. `M-A` (Alt-Shift-a) hides merged and closed PRs, and repositories with
-nothing open or in draft; `M-A` again shows them.
+nothing open or in draft; `M-A` again shows them. Each space keeps its choice;
+a new one lists them all.
 
 In a PR's diff window, `M-e` opens its checks; in its checks window, `M-d` goes
 back to the diff.

@@ -96,7 +96,6 @@ type Model struct {
 	confirmSwap  bool            // the confirm is for a swap of focusWS, not a delete
 	swapTo       agent.Kind      // the agent the swap hands focusWS to (Tab cycles)
 	prPending    map[string]bool // PRs (repo#num) with a state change in flight
-	prActive     bool            // M-A: the PR view lists only open and draft PRs
 
 	err  string
 	note string // transient positive feedback (e.g. "copied link")
@@ -739,10 +738,17 @@ func (m Model) reactivate(w core.Workspace) (tea.Model, tea.Cmd) {
 
 // setPinned pins or unpins a space in the state file.
 func setPinned(slug string, pinned bool) error {
+	return updateSpace(slug, func(w *core.Workspace) { w.Pinned = pinned })
+}
+
+// updateSpace changes one space in the state file — an error, not a change
+// saved for nothing, if the space was deleted since the overlay opened.
+func updateSpace(slug string, change func(*core.Workspace)) error {
 	found := false
 	err := core.Update(func(s *core.State) {
 		if w := s.Find(slug); w != nil {
-			found, w.Pinned = true, pinned
+			found = true
+			change(w)
 		}
 	})
 	if err == nil && !found {

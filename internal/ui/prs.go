@@ -286,7 +286,7 @@ func (m Model) visiblePRs() []prGroup {
 	groups := make([]prGroup, 0, len(order))
 	for _, r := range order {
 		shown := byRepo[r]
-		if m.prActive {
+		if m.curWS.PRsActive {
 			shown = activePRs(shown)
 		}
 		if len(shown) == 0 {
@@ -306,9 +306,16 @@ func (m Model) visiblePRs() []prGroup {
 	return groups
 }
 
+// prsActive reports whether the current space lists only its active PRs.
+func (m Model) prsActive() bool { return m.curWS != nil && m.curWS.PRsActive }
+
 // withFinished is m listing merged and closed PRs too.
 func (m Model) withFinished() Model {
-	m.prActive = false
+	if m.curWS != nil {
+		w := *m.curWS
+		w.PRsActive = false
+		m.curWS = &w
+	}
 	return m
 }
 
@@ -393,7 +400,17 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "alt+A":
-		m.keepPRCursor(func() { m.prActive = !m.prActive })
+		// Saved on the space, so it lists the same way the next time it opens.
+		if m.curWS == nil {
+			return m, nil
+		}
+		active := !m.curWS.PRsActive
+		if err := updateSpace(m.curWS.Slug, func(w *core.Workspace) { w.PRsActive = active }); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		m.err = ""
+		m.keepPRCursor(func() { m.curWS.PRsActive = active })
 		return m, nil
 	case "esc":
 		if m.filter.Value() != "" {
@@ -472,7 +489,7 @@ func (m Model) setPRStateLocal(repo string, number int, state core.PRState) {
 func (m Model) viewPRs() string {
 	var b strings.Builder
 	head := titleStyle.Render("Pull requests")
-	if m.prActive {
+	if m.prsActive() {
 		head += " " + hintStyle.Render("· active")
 	}
 	// The title is cut to the line: one that wraps adds a line listHeight
@@ -489,7 +506,7 @@ func (m Model) viewPRs() string {
 	groups := m.visiblePRs()
 	switch {
 	case len(groups) > 0:
-	case m.prActive && len(m.withFinished().visiblePRs()) > 0:
+	case m.prsActive() && len(m.withFinished().visiblePRs()) > 0:
 		b.WriteString(dimStyle.Render("  nothing open — M-A shows merged and closed too\n"))
 	default:
 		b.WriteString(dimStyle.Render("  no pull requests yet — they appear when the agent opens them\n"))

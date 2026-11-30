@@ -91,6 +91,9 @@ type Workspace struct {
 	// Pinned keeps a space in its own section at the top of Spaces (M-P, "focus"), for a
 	// stretch of work on a few of them. Zero value = unpinned, no migration.
 	Pinned bool `json:"pinned,omitempty"`
+	// PRsActive lists only the space's open and draft PRs in M-p (M-A), so a
+	// space keeps the choice across opens. Zero value = every PR, no migration.
+	PRsActive bool `json:"prs_active,omitempty"`
 }
 
 // Root is the workspace directory path (~/ateliers/<slug>).
