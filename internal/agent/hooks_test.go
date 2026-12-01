@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The status the overlay shows is only ever as right as this map. #91 in v0 was
@@ -413,5 +414,149 @@ func TestPruneProjects(t *testing.T) {
 	// An unmounted root makes every space look deleted: touch nothing.
 	if got, _ := PruneProjects(filepath.Join(root, "not-mounted"), false); len(got) != 0 {
 		t.Errorf("missing root pruned %v", got)
+	}
+}
+
+// EnsureWorkspaceGuide creates the guide on a fresh machine, upgrades
+// unmodified earlier defaults whole, rewrites only the legacy Claude-specific
+// opening line in edited guides (which causes Antigravity to fail with HTTP
+// 429), and leaves current or unrelated custom guides untouched.
+func TestEnsureWorkspaceGuideMigratesLegacyDefaults(t *testing.T) {
+	setup := func(t *testing.T) string {
+		t.Helper()
+		cfg, cache := t.TempDir(), t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfg)
+		t.Setenv("XDG_CACHE_HOME", cache)
+		return filepath.Join(cfg, "atelier", "WORKSPACE_CLAUDE.md")
+	}
+
+	t.Run("fresh install writes current guide", func(t *testing.T) {
+		wantPath := setup(t)
+		gotPath, err := EnsureWorkspaceGuide()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotPath != wantPath {
+			t.Fatalf("path = %q, want %q", gotPath, wantPath)
+		}
+		got, err := os.ReadFile(gotPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != workspaceGuide {
+			t.Errorf("guide did not match current default")
+		}
+		if fi, _ := os.Stat(gotPath); fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+		}
+	})
+
+	for i, legacy := range legacyWorkspaceGuides() {
+		t.Run("unmodified legacy default "+strconv.Itoa(i), func(t *testing.T) {
+			path := setup(t)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := EnsureWorkspaceGuide(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != workspaceGuide {
+				t.Errorf("legacy default was not upgraded to current guide:\n%s", got)
+			}
+		})
+	}
+
+	t.Run("edited guide replaces only legacy identity phrase through symlink", func(t *testing.T) {
+		path := setup(t)
+		target := filepath.Join(t.TempDir(), "dotfiles-guide.md")
+		edited := "# Working inside an atelier workspace\n\n" +
+			legacyGuideIdentity + ": custom intro.\n\n- Keep my custom rule.\n"
+		if err := os.WriteFile(target, []byte(edited), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := EnsureWorkspaceGuide(); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("symlink was replaced by a regular file")
+		}
+		got, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.ReplaceAll(edited, legacyGuideIdentity, currentGuideIdentity)
+		if string(got) != want {
+			t.Errorf("target =\n%s\nwant:\n%s", got, want)
+		}
+		if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o640 {
+			t.Errorf("mode = %v, want 0640 preserved", fi.Mode().Perm())
+		}
+	})
+
+	t.Run("current or custom guide without legacy phrase is untouched", func(t *testing.T) {
+		for name, body := range map[string]string{
+			"current": workspaceGuide,
+			"custom":  "# My custom guide\n\nDo great work.\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				path := setup(t)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				old := time.Now().Add(-time.Hour).Truncate(time.Second)
+				if err := os.Chtimes(path, old, old); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := EnsureWorkspaceGuide(); err != nil {
+					t.Fatal(err)
+				}
+				fi, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !fi.ModTime().Equal(old) {
+					t.Errorf("guide was rewritten unnecessarily (mtime %v != %v)", fi.ModTime(), old)
+				}
+			})
+		}
+	})
+}
+
+// LinkGuide ensures both CLAUDE.md and AGENTS.md point to the central guide
+// without replacing an existing file of either name.
+func TestLinkGuideBackfillsMissingSymlink(t *testing.T) {
+	cfg, cache, space := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("XDG_CACHE_HOME", cache)
+
+	// Simulate a pre-Codex space that only had CLAUDE.md (or a custom file).
+	if err := os.WriteFile(filepath.Join(space, "CLAUDE.md"), []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	LinkGuide(space)
+
+	if got, _ := os.ReadFile(filepath.Join(space, "CLAUDE.md")); string(got) != "keep me" {
+		t.Errorf("existing CLAUDE.md was overwritten: %q", got)
+	}
+	wantTarget := filepath.Join(cfg, "atelier", "WORKSPACE_CLAUDE.md")
+	gotTarget, err := os.Readlink(filepath.Join(space, "AGENTS.md"))
+	if err != nil || gotTarget != wantTarget {
+		t.Errorf("AGENTS.md -> %q (%v), want %q", gotTarget, err, wantTarget)
 	}
 }

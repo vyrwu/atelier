@@ -1,5 +1,12 @@
 package agent
 
+import "strings"
+
+const (
+	legacyGuideIdentity  = "You are Claude Code running in an **atelier workspace**"
+	currentGuideIdentity = "You are a coding agent running in an **atelier workspace**"
+)
+
 // workspaceGuide is the default per-workspace guide. It is written once to the
 // central WorkspaceGuidePath and symlinked into every workspace as both
 // CLAUDE.md and AGENTS.md; the user owns it thereafter. Kept short and
@@ -42,3 +49,30 @@ NOT a repository — you do your work in git worktrees you create here.
 
 Work only in fresh worktrees under this directory. That is the whole contract.
 `
+
+// legacyWorkspaceGuides are earlier unmodified defaults atelier shipped.
+func legacyWorkspaceGuides() []string {
+	v101 := strings.Replace(workspaceGuide, currentGuideIdentity, legacyGuideIdentity, 1)
+	v100 := strings.Replace(v101, "atelier's pull request view.", "atelier's Changes view.", 1)
+	return []string{v100, v101}
+}
+
+// migrateWorkspaceGuide upgrades an unmodified legacy default whole, and in a
+// user-edited guide rewrites only the v1.0 identity phrase ("You are Claude
+// Code running in an **atelier workspace**"), which causes Antigravity CLI
+// requests to fail with HTTP 429 RESOURCE_EXHAUSTED.
+func migrateWorkspaceGuide(content string) (string, bool) {
+	if content == workspaceGuide {
+		return content, false
+	}
+	trimmed := strings.TrimRight(content, "\n")
+	for _, legacy := range legacyWorkspaceGuides() {
+		if trimmed == strings.TrimRight(legacy, "\n") {
+			return workspaceGuide, true
+		}
+	}
+	if strings.Contains(content, legacyGuideIdentity) {
+		return strings.ReplaceAll(content, legacyGuideIdentity, currentGuideIdentity), true
+	}
+	return content, false
+}

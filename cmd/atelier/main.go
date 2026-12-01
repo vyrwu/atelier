@@ -116,6 +116,7 @@ func up() error {
 	if err := ensureBindings(); err != nil {
 		return err
 	}
+	syncWorkspaceGuides()    // migrate stale guide defaults and backfill CLAUDE.md/AGENTS.md links
 	syncGitIdentity()        // pin the operator's git identity onto existing sessions
 	syncAgentNames()         // name each existing session's agent on its status line
 	agent.RefreshAttention() // seed the attention badge from any already-blocked sessions
@@ -239,9 +240,12 @@ func install() error {
 	if _, err := agent.EnsureWorkspaceGuide(); err != nil {
 		return err
 	}
-	// Backfill trust + MCP registration for workspaces created before this ran
-	// (or by a build that wrote to the wrong Claude config dir).
+	// Backfill trust + MCP registration and guide links for workspaces created
+	// before this ran (or by a build that wrote to the wrong Claude config dir).
 	for _, w := range core.Load().Workspaces {
+		if fi, err := os.Stat(w.Root()); err == nil && fi.IsDir() {
+			agent.LinkGuide(w.Root())
+		}
 		_ = agent.Of(w.Agent).Prepare(w.Root(), w.Slug)
 	}
 	fmt.Println("atelier: hooks installed, bindings written.")
@@ -289,7 +293,7 @@ func self() string {
 // ensureBindings writes atelier's tmux fragment and sources it into its own
 // server. This is atelier's dedicated server, not the user's config (NFR-S4).
 func ensureBindings() error {
-	err := writeBindings(true)
+	_, err := writeBindings(true)
 	syncUsageCapture()
 	return err
 }
@@ -298,9 +302,12 @@ func ensureBindings() error {
 // this binary's, and does nothing when they don't. The popup and the window
 // keys call it, so a rebuilt or upgraded atelier corrects its own bindings the
 // first time it runs, instead of the old ones calling actions the new binary no
-// longer has until someone thinks to restart.
+// longer has until someone thinks to restart. When an upgrade lands under a
+// live server, it also migrates workspace guides once.
 func refreshBindings() {
-	_ = writeBindings(false)
+	if changed, _ := writeBindings(false); changed {
+		syncWorkspaceGuides()
+	}
 	syncUsageCapture()
 }
 
@@ -312,23 +319,24 @@ var liveBindings = func() string { return tmux.GlobalOption("@atelier_bindings")
 
 // writeBindings writes the fragment and sources it into atelier's server —
 // always when force is set, otherwise only if the server's bindings differ.
-func writeBindings(force bool) error {
+// It reports whether the fragment was rewritten.
+func writeBindings(force bool) (bool, error) {
 	frag, version := bindingsFragment()
 	if !force && liveBindings() == version {
-		return nil
+		return false, nil
 	}
 	path := filepath.Join(filepath.Dir(core.ConfigPath()), "atelier.tmux")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return false, err
 	}
 	if err := os.WriteFile(path, []byte(frag), 0o600); err != nil {
-		return err
+		return false, err
 	}
 	// Best-effort source: a session-less server has already exited (install with
 	// nothing running), which is fine — up() sources this after creating `home`,
 	// and a live server picks it up immediately.
 	_, _ = tmux.Run("source-file", path)
-	return nil
+	return true, nil
 }
 
 // bindingsFragment is atelier's tmux configuration for its own server, and its
@@ -644,6 +652,21 @@ func winNav(session, target, window string) error {
 		return tmux.EnsureShell(session, ws.Root())
 	}
 	return nil
+}
+
+// syncWorkspaceGuides creates or migrates the central workspace guide and
+// backfills CLAUDE.md / AGENTS.md symlinks on active spaces whose directories
+// exist, so spaces created by older builds pick up the shared guide.
+func syncWorkspaceGuides() {
+	_, _ = agent.EnsureWorkspaceGuide()
+	for _, w := range core.Load().Workspaces {
+		if w.Retired {
+			continue
+		}
+		if fi, err := os.Stat(w.Root()); err == nil && fi.IsDir() {
+			agent.LinkGuide(w.Root())
+		}
+	}
 }
 
 // syncGitIdentity pins GIT_CONFIG_GLOBAL on every existing workspace session, so

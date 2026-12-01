@@ -180,7 +180,11 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   when sourced) differs from the running binary's — so a rebuild or upgrade
   under a live server fixes itself on first use instead of leaving keys dead.
   Likewise `up` restarts an already-running splash (`respawn-pane`), since a
-  running process keeps the binary it started with.
+  running process keeps the binary it started with. Launch (`up`), `install`,
+  and binding refreshes also run `EnsureWorkspaceGuide` (upgrading unmodified
+  legacy defaults and replacing the v1.0 `"You are Claude Code"` opening line
+  in edited guides without clobbering user edits) and backfill `CLAUDE.md` /
+  `AGENTS.md` symlinks on existing spaces.
 
 ## Working here
 
