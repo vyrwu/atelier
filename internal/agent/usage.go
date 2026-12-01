@@ -189,7 +189,9 @@ func UsageStale(k Kind) time.Duration {
 }
 
 // UsageStatus shows percentages spent, coloured by usage level.
-// Session-reported readings and readings older than UsageStale are '~'.
+// Claude session-reported readings and readings older than UsageStale are '~'.
+// Antigravity is a session estimate and has no staleness mark: a window that
+// cannot be read is "—" in place of the percentage.
 // Expired data never implies an unused allowance.
 func UsageStatus(readings map[Kind]Usage, now time.Time) string {
 	var parts []string
@@ -218,7 +220,7 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 		}
 		return text + " —"
 	}
-	if ((k == Claude || k == Antigravity) && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute {
+	if k != Antigravity && ((k == Claude && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute) {
 		text += "~"
 	}
 	labelled, buckets := len(u.Buckets) > 1, u.Buckets

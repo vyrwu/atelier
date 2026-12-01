@@ -188,11 +188,19 @@ func TestAntigravityCaptureAndResume(t *testing.T) {
 		t.Fatalf("quota = %+v", u)
 	}
 	rendered := renderUsage(Antigravity, u, now)
-	if !strings.Contains(rendered, "\U00100002") || !strings.Contains(rendered, "20%") || !strings.Contains(rendered, "~") || strings.Contains(rendered, "0m") {
+	if !strings.Contains(rendered, "\U00100002") || !strings.Contains(rendered, "20%") || strings.Contains(rendered, "~") || strings.Contains(rendered, "0m") {
 		t.Fatalf("quota display = %s", rendered)
 	}
-	if strings.Contains(renderUsage(Antigravity, u, now.Add(2*time.Hour)), "%") {
+	aged := renderUsage(Antigravity, u, now.Add(UsageStale(Antigravity)+2*time.Minute))
+	if strings.Contains(aged, "~") || !strings.Contains(aged, "20%") {
+		t.Fatalf("aged estimate = %s", aged)
+	}
+	expired := renderUsage(Antigravity, u, now.Add(2*time.Hour))
+	if strings.Contains(expired, "%") || strings.Contains(expired, "~") || !strings.Contains(expired, "—") {
 		t.Fatal("expired quota remains visible")
+	}
+	if missing := renderUsage(Antigravity, Usage{}, now); strings.Contains(missing, "~") || strings.Contains(missing, "%") || !strings.Contains(missing, "—") {
+		t.Fatalf("missing quota = %s", missing)
 	}
 	payload["tool_confirmation_pending"] = true
 	payload["agent_state"] = "tool_use"

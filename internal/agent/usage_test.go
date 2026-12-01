@@ -165,7 +165,10 @@ func TestAntigravityWindowLabels(t *testing.T) {
 			start := strings.Index(got, "#[")
 			got = got[:start] + got[start+strings.Index(got[start:], "]")+1:]
 		}
-		return strings.TrimPrefix(got, "\U00100002~")
+		if strings.Contains(got, "~") {
+			t.Fatalf("antigravity estimate marked stale: %s", got)
+		}
+		return strings.TrimPrefix(got, "\U00100002")
 	}
 	five, weekly := window("gemini-5h", 9.8), window("gemini-weekly", 2.5)
 	for _, tc := range []struct {
