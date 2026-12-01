@@ -72,8 +72,10 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   `CacheDir()/usage/` hold quota metadata
   only, partitioned by agent config directory. Applicable native windows take
   precedence; captures can restore an expired window with a newer reset.
-  `~` means last observed or stale; an
-  expired window is unknown. Percentage spent uses green/amber/red based
+  `~` means a Claude session reading or a stale Codex, Grok, or Claude cache.
+  Antigravity has no `~`: its status-line figure is an estimate, and a window
+  that cannot be read is `—` instead of a percentage. An expired window is
+  unknown. Percentage spent uses green/amber/red based
   on spent quota; the icon retains its brand colour.
 - Lifecycle: create → **active**; `M-d` delete → Trash (kill processes, keep on
   disk); Trash `↵` restore (resume); Trash `M-d` delete permanently (confirm).
