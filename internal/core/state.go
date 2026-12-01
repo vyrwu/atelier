@@ -129,7 +129,8 @@ func Update(fn func(*State)) error {
 
 // AddUniqueWorkspace assigns w a unique Slug (and Session) from gen and appends
 // it, all under the state lock so concurrent creates can't collide. Falls back
-// to a random suffix if gen keeps colliding. Returns w with its assigned slug.
+// to a random suffix if gen keeps colliding. When focus is on, w is pinned in
+// the same write. Returns w with its assigned slug.
 func AddUniqueWorkspace(w Workspace, gen func() string) (Workspace, error) {
 	err := Update(func(s *State) {
 		taken := map[string]bool{}
@@ -147,9 +148,23 @@ func AddUniqueWorkspace(w Workspace, gen func() string) (Workspace, error) {
 		}
 		w.Slug = slug
 		w.Session = slug
+		if focusOn(s.Workspaces) {
+			w.Pinned = true
+		}
 		s.Workspaces = append(s.Workspaces, w)
 	})
 	return w, err
+}
+
+// focusOn reports whether Spaces is split into focus and others: an active
+// space is pinned. A new space joins focus so it does not land in others.
+func focusOn(ws []Workspace) bool {
+	for i := range ws {
+		if ws[i].Pinned && !ws[i].Retired {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoveWorkspace drops a workspace by slug and saves.
