@@ -61,6 +61,7 @@ func RunAgent(ws core.Workspace, k Kind, cmd string) error {
 
 // Launch while holding the state lock shared with purge and restoration.
 func runAgent(ws core.Workspace, k Kind, cmd string) error {
+	LinkGuide(ws.Root())
 	if err := k.Prepare(ws.Root(), ws.Slug); err != nil {
 		return fmt.Errorf("prepare %s: %w", k.Label(), err)
 	}

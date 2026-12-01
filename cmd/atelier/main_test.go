@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vyrwu/atelier/internal/core"
 )
 
 // tmux quantises every colour a program emits down to the 256-palette unless it
@@ -137,5 +139,76 @@ func TestFragmentRecordsItsVersion(t *testing.T) {
 	}
 	if len(version) != 16 {
 		t.Errorf("version = %q, want a 16-hex-digit hash", version)
+	}
+}
+
+// Upgrading under a live server refreshes bindings and migrates stale
+// workspace guides once, while steady-state popup opens stay off disk.
+func TestRefreshBindingsMigratesGuidesOnUpgrade(t *testing.T) {
+	cfg, cache, state, root := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("ATELIER_ROOT", root)
+	t.Setenv("ATELIER_SOCKET", "atelier-test-no-server")
+
+	guidePath := core.WorkspaceGuidePath()
+	if err := os.MkdirAll(filepath.Dir(guidePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := "# Working inside an atelier workspace\n\nYou are Claude Code running in an **atelier workspace**: test.\n"
+	if err := os.WriteFile(guidePath, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	activeDir := filepath.Join(root, "active-space")
+	retiredDir := filepath.Join(root, "retired-space")
+	for _, dir := range []string{activeDir, retiredDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(guidePath, filepath.Join(dir, "CLAUDE.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = []core.Workspace{
+			{Slug: "active-space", Session: "active-space"},
+			{Slug: "retired-space", Session: "retired-space", Retired: true},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, version := bindingsFragment()
+	live := version
+	orig := liveBindings
+	liveBindings = func() string { return live }
+	t.Cleanup(func() { liveBindings = orig })
+
+	// Current bindings: hot path does not rewrite the guide or walk spaces.
+	refreshBindings()
+	if got, _ := os.ReadFile(guidePath); string(got) != legacy {
+		t.Errorf("guide migrated although bindings were already current")
+	}
+	if _, err := os.Lstat(filepath.Join(activeDir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("AGENTS.md created although bindings were already current")
+	}
+
+	// Stale bindings (upgraded binary): guide migrates and active space gets AGENTS.md.
+	live = "an-older-version"
+	refreshBindings()
+	got, err := os.ReadFile(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "You are Claude Code") || !strings.Contains(string(got), "You are a coding agent") {
+		t.Errorf("guide not migrated on upgrade:\n%s", got)
+	}
+	if target, err := os.Readlink(filepath.Join(activeDir, "AGENTS.md")); err != nil || target != guidePath {
+		t.Errorf("active AGENTS.md -> %q (%v), want %q", target, err, guidePath)
+	}
+	if _, err := os.Lstat(filepath.Join(retiredDir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("retired space should not be touched by launch sync")
 	}
 }

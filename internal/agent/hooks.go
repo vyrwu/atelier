@@ -159,18 +159,38 @@ func selfPath() string {
 }
 
 // EnsureWorkspaceGuide writes the default per-workspace guide to the central
-// WorkspaceGuidePath if it does not exist yet (never overwriting the user's
-// edits), and returns its path. Workspaces symlink to it (see LinkGuide).
+// WorkspaceGuidePath if it does not exist yet, migrates unmodified legacy
+// defaults (or the v1.0 Claude-specific opening line in edited guides) without
+// clobbering user edits, and returns its path. Workspaces symlink to it (see
+// LinkGuide).
 func EnsureWorkspaceGuide() (string, error) {
 	path := core.WorkspaceGuidePath()
-	if _, err := os.Stat(path); err == nil {
-		return path, nil // exists — respect user edits
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	unlock, err := lockConfig(path)
+	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(workspaceGuide), 0o600); err != nil {
+	defer unlock()
+
+	// #nosec G304 -- Reads the owner's central workspace guide under XDG_CONFIG_HOME/atelier.
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return "", err
+		}
+		if err := writeConfig(path, []byte(workspaceGuide), 0o600); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
+	if err != nil {
 		return "", err
+	}
+	updated, changed := migrateWorkspaceGuide(string(data))
+	if !changed {
+		return path, nil
+	}
+	if err := writeConfig(path, []byte(updated), 0o600); err != nil {
+		return path, err
 	}
 	return path, nil
 }
@@ -181,7 +201,7 @@ func EnsureWorkspaceGuide() (string, error) {
 // existing file of either name is left alone.
 func LinkGuide(root string) {
 	guide, err := EnsureWorkspaceGuide()
-	if err != nil {
+	if err != nil && guide == "" {
 		return
 	}
 	for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
