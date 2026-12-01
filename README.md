@@ -146,6 +146,8 @@ In the overlays, type to filter, `Up`/`Down` to move, `Esc` to close.
 own section at the top of the list, so the few you are working on are always
 first without typing a filter. `M-P` again takes it out. Focus stays until
 then, or until the space is deleted, and survives a trip through the Trash.
+While any active space is in focus, a new space joins it, so it does not land
+in others.
 
 | View | Keys |
 |---|---|

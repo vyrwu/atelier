@@ -89,7 +89,9 @@ type Workspace struct {
 	// the outgoing agent did since then; zero means since the space began.
 	SwappedAt time.Time `json:"swapped_at,omitempty"`
 	// Pinned keeps a space in its own section at the top of Spaces (M-P, "focus"), for a
-	// stretch of work on a few of them. Zero value = unpinned, no migration.
+	// stretch of work on a few of them. A new space is pinned when an active one
+	// already is, so it joins that section instead of others. Zero value = unpinned,
+	// no migration.
 	Pinned bool `json:"pinned,omitempty"`
 	// PRsAll lists the space's merged and closed PRs in M-p too (M-A), so a
 	// space keeps the choice across opens. Zero value = only open and draft

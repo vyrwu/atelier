@@ -63,6 +63,45 @@ func TestAddUniqueWorkspace_Sequential(t *testing.T) {
 	}
 }
 
+// A new space joins focus only while an active space is already there. A pin
+// that survived into Trash does not count: M-s shows no focus section then.
+func TestAddUniqueWorkspaceJoinsFocus(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := Update(func(s *State) {
+		s.Workspaces = []Workspace{
+			{Slug: "retired-pin", Session: "retired-pin", Pinned: true, Retired: true},
+			{Slug: "plain", Session: "plain"},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	off, err := AddUniqueWorkspace(Workspace{Title: "off"}, func() string { return "off" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Pinned {
+		t.Fatal("pinned while focus is off")
+	}
+	if got := Load().Find("off"); got == nil || got.Pinned {
+		t.Fatalf("stored off = %+v", got)
+	}
+
+	if err := Update(func(s *State) { s.Find("plain").Pinned = true }); err != nil {
+		t.Fatal(err)
+	}
+	on, err := AddUniqueWorkspace(Workspace{Title: "on"}, func() string { return "on" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !on.Pinned {
+		t.Fatal("not pinned while focus is on")
+	}
+	if got := Load().Find("on"); got == nil || !got.Pinned {
+		t.Fatalf("stored on = %+v", got)
+	}
+}
+
 // NFR-R4: the UI, the builder, and the MCP server all write state, so Update
 // must serialise the whole read-modify-write. Without the lock around it,
 // concurrent appends read the same base state and overwrite each other — the
