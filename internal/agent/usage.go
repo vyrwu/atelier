@@ -189,21 +189,31 @@ func UsageStale(k Kind) time.Duration {
 }
 
 // UsageStatus shows percentages spent, coloured by usage level.
+// Each agent's weekly window leads, unlabelled, and the line ends "7d spent";
+// any other window follows it, labelled by its length. A 5h window reading 80%
+// or less is hidden beside a readable longer window of its bucket (for
+// Antigravity, its model family).
 // Claude session-reported readings and readings older than UsageStale are '~'.
 // Antigravity is a session estimate and has no staleness mark: a window that
 // cannot be read is "—" in place of the percentage.
 // Expired data never implies an unused allowance.
 func UsageStatus(readings map[Kind]Usage, now time.Time) string {
 	var parts []string
+	suffix := " spent"
 	for _, k := range Kinds() {
 		if u, ok := readings[k]; ok {
-			parts = append(parts, renderUsage(k, u, now))
+			part, weekly := renderUsage(k, u, now)
+			parts = append(parts, part)
+			if weekly {
+				suffix = " 7d spent"
+			}
 		}
 	}
-	return strings.Join(parts, usageDim+" · ") + usageDim + " spent"
+	return strings.Join(parts, usageDim+" · ") + usageDim + suffix
 }
 
-func renderUsage(k Kind, u Usage, now time.Time) string {
+// renderUsage reports whether it showed an unlabelled weekly window.
+func renderUsage(k Kind, u Usage, now time.Time) (text string, weekly bool) {
 	color := 209
 	switch k {
 	case Codex:
@@ -213,19 +223,37 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 	case Antigravity:
 		color = 75
 	}
-	text := fmt.Sprintf("#[fg=colour%d]%s", color, k.Glyph()) + usageDim
+	text = fmt.Sprintf("#[fg=colour%d]%s", color, k.Glyph()) + usageDim
 	if len(u.Buckets) == 0 {
 		if k == Claude {
-			return text + " 5h — 7d —"
+			return text + " — 5h —", true
 		}
-		return text + " —"
+		return text + " —", false
 	}
 	if k != Antigravity && ((k == Claude && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute) {
 		text += "~"
 	}
+	known := func(w *UsageWindow) bool {
+		return w != nil && w.Used != nil && *w.Used >= 0 && *w.Used <= 100 && w.Reset > now.Unix()
+	}
+	// A 5h window that reads 80% or less gives way to a readable longer window
+	// beside it. An unknown 5h window stays, as hiding it would claim it is low.
+	quiet := func(w *UsageWindow) bool {
+		return w != nil && w.Minutes == 300 && known(w) && math.Floor(*w.Used) <= 80
+	}
+	longer := func(w *UsageWindow) bool { return known(w) && w.Minutes > 300 }
 	labelled, buckets := len(u.Buckets) > 1, u.Buckets
 	if k == Antigravity {
 		buckets, labelled = antigravityBuckets(u.Buckets)
+		// Each window is its own bucket here, so a family's 5h window gives
+		// way only to a longer window of the same family.
+		readable := map[string]bool{}
+		for _, b := range buckets {
+			if longer(b.Primary) {
+				readable[b.Name] = true
+			}
+		}
+		buckets = slices.DeleteFunc(buckets, func(b UsageBucket) bool { return quiet(b.Primary) && readable[b.Name] })
 	}
 	previous := ""
 	for _, b := range buckets {
@@ -238,6 +266,9 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 			if b.Secondary == nil {
 				b.Secondary = &UsageWindow{Minutes: 10080}
 			}
+		}
+		if quiet(b.Primary) && longer(b.Secondary) {
+			b.Primary = nil
 		}
 		name := b.Name
 		if name == "" {
@@ -261,15 +292,23 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 		if b.Primary == nil && b.Secondary == nil {
 			text += " —"
 		}
-		for _, w := range []*UsageWindow{b.Primary, b.Secondary} {
+		windows := []*UsageWindow{b.Primary, b.Secondary}
+		if b.Secondary != nil && b.Secondary.Minutes == 10080 {
+			windows[0], windows[1] = b.Secondary, b.Primary
+		}
+		for _, w := range windows {
 			if w == nil {
 				continue
 			}
 			text += " "
-			if w.Minutes > 0 {
+			if w.Minutes == 10080 {
+				weekly = true
+			} else if w.Minutes > 0 || k != Antigravity {
+				// An unlabelled figure reads as weekly; an Antigravity window of
+				// unknown length is already named by its key.
 				text += usageDuration(w.Minutes) + " "
 			}
-			if w.Used == nil || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) || *w.Used < 0 || *w.Used > 100 || w.Reset <= now.Unix() {
+			if !known(w) {
 				text += "—"
 				continue
 			}
@@ -287,14 +326,15 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 			}
 		}
 	}
-	return text
+	return text, weekly
 }
 
 // antigravityBuckets reads each quota key, such as "gemini-5h" or
 // "gemini-weekly", as a model family and a window length, and orders the
-// windows by family, shortest first. A window is named by its family, or by
-// its whole key when its length is unknown. Labels appear only when there is
-// more than one family or an unknown length. The cached reading is not modified.
+// windows by family, the weekly one first and the rest shortest first. A
+// window is named by its family, or by its whole key when its length is
+// unknown. Labels appear only when there is more than one family or an unknown
+// length. The cached reading is not modified.
 func antigravityBuckets(in []UsageBucket) (out []UsageBucket, labelled bool) {
 	families := map[string]bool{}
 	for _, b := range in {
@@ -310,14 +350,17 @@ func antigravityBuckets(in []UsageBucket) (out []UsageBucket, labelled bool) {
 		families[b.Name] = true
 		out = append(out, b)
 	}
-	length := func(b UsageBucket) int {
+	rank := func(b UsageBucket) int {
 		if b.Primary == nil {
 			return 0
+		}
+		if b.Primary.Minutes == 10080 {
+			return -1
 		}
 		return b.Primary.Minutes
 	}
 	slices.SortStableFunc(out, func(a, b UsageBucket) int {
-		return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(length(a), length(b)))
+		return cmp.Or(strings.Compare(a.Name, b.Name), cmp.Compare(rank(a), rank(b)))
 	})
 	return out, labelled || len(families) > 1
 }

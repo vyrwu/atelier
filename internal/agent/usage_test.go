@@ -80,12 +80,84 @@ func TestClaudePartialCaptureKeepsBothWindows(t *testing.T) {
 	}
 }
 
+func render(k Kind, u Usage, now time.Time) string {
+	text, _ := renderUsage(k, u, now)
+	return text
+}
+
+// plain is k's rendered usage without its glyph or tmux styles.
+func plain(k Kind, u Usage, now time.Time) string {
+	got := render(k, u, now)
+	for strings.Contains(got, "#[") {
+		start := strings.Index(got, "#[")
+		got = got[:start] + got[start+strings.Index(got[start:], "]")+1:]
+	}
+	return strings.TrimPrefix(got, k.Glyph())
+}
+
 func TestClaudeMissingWindowIsVisible(t *testing.T) {
 	used := 85.0
-	u := Usage{Observed: time.Now(), Buckets: []UsageBucket{{Secondary: &UsageWindow{Used: &used, Minutes: 10080, Reset: 2000000000}}}}
-	got := renderUsage(Claude, u, time.Now())
-	if !strings.Contains(got, "5h —") || !strings.Contains(got, "7d ") {
-		t.Errorf("missing window disappeared: %s", got)
+	u := Usage{Observed: time.Now(), Source: "native", Buckets: []UsageBucket{{Secondary: &UsageWindow{Used: &used, Minutes: 10080, Reset: 2000000000}}}}
+	if got := plain(Claude, u, time.Now()); got != " 85% 5h —" {
+		t.Errorf("missing window disappeared: %q", got)
+	}
+	if got := plain(Claude, Usage{}, time.Now()); got != " — 5h —" {
+		t.Errorf("unknown Claude usage = %q", got)
+	}
+}
+
+func TestShortWindowShowsOnlyNearItsLimit(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(time.Hour).Unix()
+	pct := func(v float64) *float64 { return &v }
+	bucket := func(five *float64) UsageBucket {
+		return UsageBucket{Primary: &UsageWindow{Used: five, Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}
+	}
+	for i, tc := range []struct {
+		k      Kind
+		bucket UsageBucket
+		want   string
+	}{
+		{Claude, bucket(pct(50)), " 10%"},
+		{Claude, bucket(pct(80.9)), " 10%"},      // shown as 80%, not above it
+		{Claude, bucket(nil), " 10% 5h —"},       // unknown is not low
+		{Claude, bucket(pct(81)), " 10% 5h 81%"}, // the 5h follows the weekly
+		{Claude, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, " — 5h 20%"},
+		{Codex, bucket(pct(20)), " 10%"},
+		{Codex, bucket(pct(85)), " 10% 5h 85%"},
+		{Codex, bucket(pct(150)), " 10% 5h —"},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(30), Minutes: 300, Reset: now.Unix()}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}, " 10% 5h —"},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: now.Unix()}}, " — 5h 20%"},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, " 5h 20%"},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(5), Reset: reset}}, " 5h 20% plan 5%"},
+	} {
+		if got := plain(tc.k, Usage{Observed: now, Source: "native", Buckets: []UsageBucket{tc.bucket}}, now); got != tc.want {
+			t.Errorf("%s bucket %d: %q, want %q", tc.k, i, got, tc.want)
+		}
+	}
+	// Each Codex bucket is judged on its own.
+	two := Usage{Observed: now, Buckets: []UsageBucket{bucket(pct(20)), bucket(pct(85))}}
+	two.Buckets[0].ID, two.Buckets[1].ID = "codex", "spark"
+	if got := plain(Codex, two, now); got != " codex: 10% spark: 10% 5h 85%" {
+		t.Errorf("two Codex buckets = %q", got)
+	}
+}
+
+func TestUsageStatusNamesTheWeekOnce(t *testing.T) {
+	now := time.Now()
+	spent := 10.0
+	week := Usage{Observed: now, Source: "native", Buckets: []UsageBucket{{Secondary: &UsageWindow{Used: &spent, Minutes: 10080, Reset: now.Add(time.Hour).Unix()}}}}
+	got := UsageStatus(map[Kind]Usage{Claude: week, Codex: week}, now)
+	if strings.Count(got, "7d") != 1 || !strings.HasSuffix(got, " 7d spent") {
+		t.Errorf("weekly status = %q", got)
+	}
+	plan := Usage{Observed: now, Buckets: []UsageBucket{{Primary: &UsageWindow{Used: &spent, Reset: now.Add(time.Hour).Unix()}}}}
+	if got := UsageStatus(map[Kind]Usage{Grok: plan}, now); strings.Contains(got, "7d") || !strings.HasSuffix(got, " spent") {
+		t.Errorf("status without a weekly window = %q", got)
+	}
+	gemini := Usage{Observed: now, Buckets: []UsageBucket{{ID: "gemini-weekly", Primary: &UsageWindow{Used: &spent, Reset: now.Add(time.Hour).Unix()}}}}
+	if got := UsageStatus(map[Kind]Usage{Antigravity: gemini}, now); strings.Count(got, "7d") != 1 || !strings.HasSuffix(got, " 7d spent") {
+		t.Errorf("Antigravity weekly status = %q", got)
 	}
 }
 
@@ -128,7 +200,7 @@ func TestUsageStatusColorsAndExpiry(t *testing.T) {
 		}
 		// Expiry is unknown, not an invented replenished allowance.
 		w.Reset = now.Unix()
-		if expired := renderUsage(Codex, u, now); strings.Contains(expired, "%") || !strings.Contains(expired, "5h —") {
+		if expired := render(Codex, u, now); strings.Contains(expired, "%") || !strings.Contains(expired, "5h —") {
 			t.Errorf("expired quota = %q", expired)
 		}
 	}
@@ -141,14 +213,14 @@ func TestUsageStatusColorsAndExpiry(t *testing.T) {
 func TestUsageStatusFreshnessAndLabels(t *testing.T) {
 	now := time.Now()
 	u := Usage{Observed: now, Buckets: []UsageBucket{{ID: "codex"}}}
-	if strings.Contains(renderUsage(Codex, u, now), "~") {
+	if strings.Contains(render(Codex, u, now), "~") {
 		t.Error("fresh Codex data marked stale")
 	}
-	if !strings.Contains(renderUsage(Codex, u, now.Add(UsageStale(Codex)+2*time.Minute)), "~") || !strings.Contains(renderUsage(Claude, u, now), "~") {
+	if !strings.Contains(render(Codex, u, now.Add(UsageStale(Codex)+2*time.Minute)), "~") || !strings.Contains(render(Claude, u, now), "~") {
 		t.Error("last observed usage must be marked cached")
 	}
 	u.Buckets = append(u.Buckets, UsageBucket{Name: "#[fg=red]\n#{shell}"})
-	got := renderUsage(Codex, u, now)
+	got := render(Codex, u, now)
 	if strings.Contains(got, "#{shell}") || strings.Contains(got, "#[fg=red]") || strings.Contains(got, "\n") {
 		t.Errorf("provider label escaped into tmux format: %q", got)
 	}
@@ -159,41 +231,43 @@ func TestAntigravityWindowLabels(t *testing.T) {
 	window := func(id string, spent float64) UsageBucket {
 		return UsageBucket{ID: id, Name: id, Primary: &UsageWindow{Used: &spent, Reset: now.Add(time.Hour).Unix()}}
 	}
-	plain := func(buckets ...UsageBucket) string {
-		got := renderUsage(Antigravity, Usage{Observed: now, Buckets: buckets}, now)
-		for strings.Contains(got, "#[") {
-			start := strings.Index(got, "#[")
-			got = got[:start] + got[start+strings.Index(got[start:], "]")+1:]
-		}
+	show := func(buckets ...UsageBucket) string {
+		got := plain(Antigravity, Usage{Observed: now, Buckets: buckets}, now)
 		if strings.Contains(got, "~") {
 			t.Fatalf("antigravity estimate marked stale: %s", got)
 		}
-		return strings.TrimPrefix(got, "\U00100002")
+		return got
 	}
 	five, weekly := window("gemini-5h", 9.8), window("gemini-weekly", 2.5)
+	expired, stale := window("gemini-weekly", 2.5), window("gemini-5h", 9.8)
+	expired.Primary.Reset, stale.Primary.Reset = now.Unix(), now.Unix()
 	for _, tc := range []struct {
 		buckets []UsageBucket
 		want    string
 	}{
-		{[]UsageBucket{weekly, five}, " 5h 9% 7d 2%"},
-		{[]UsageBucket{window("weekly", 40)}, " 7d 40%"},
-		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 5h 9% 12h 1% 7d 3%"},
+		{[]UsageBucket{weekly, five}, " 2%"},
+		{[]UsageBucket{expired, five}, " — 5h 9%"},
+		{[]UsageBucket{weekly, stale}, " 2% 5h —"},
+		{[]UsageBucket{window("gemini-5h", 85), weekly}, " 2% 5h 85%"},
+		{[]UsageBucket{window("weekly", 40)}, " 40%"},
+		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 3% 12h 1%"},
 		{[]UsageBucket{window("gemini-daily", 1), window("gemini-30m", 2)}, " 30m 2% 1d 1%"},
-		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 5h 9% 7d 2%"},
-		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 5h 9% 7d 2% gemini-pro: 5h 1%"},
-		{[]UsageBucket{five, window("weekly", 40)}, " weekly: 7d 40% gemini: 5h 9%"},
+		{[]UsageBucket{five, window("gemini-30m", 2)}, " 30m 2% 5h 9%"},
+		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 2%"},
+		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 2% gemini-pro: 5h 1%"},
+		{[]UsageBucket{five, window("weekly", 40)}, " weekly: 40% gemini: 5h 9%"},
 		{[]UsageBucket{window("tokens", 20)}, " tokens: 20%"},
-		{[]UsageBucket{five, window("gemini-tokens", 20), weekly}, " gemini: 5h 9% 7d 2% gemini-tokens: 20%"},
+		{[]UsageBucket{five, window("gemini-tokens", 20), weekly}, " gemini: 2% gemini-tokens: 20%"},
 		{[]UsageBucket{window("gemini-36h", 1), window("gemini-05h", 2), window("gemini-90m", 3)}, " gemini-05h: 2% gemini-36h: 1% gemini-90m: 3%"},
 		// The cache is hand-editable JSON; a missing window must not crash the bar.
 		{[]UsageBucket{{ID: "gemini-5h"}}, " gemini-5h: —"},
 	} {
-		if got := plain(tc.buckets...); got != tc.want {
+		if got := show(tc.buckets...); got != tc.want {
 			t.Errorf("rendered %q, want %q", got, tc.want)
 		}
 	}
 	cached := []UsageBucket{weekly, five}
-	plain(cached...)
+	show(cached...)
 	if cached[0].ID != "gemini-weekly" || cached[1].Name != "gemini-5h" || cached[1].Primary.Minutes != 0 {
 		t.Errorf("rendering changed the cached reading: %+v", cached)
 	}
