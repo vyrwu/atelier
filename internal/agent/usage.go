@@ -189,8 +189,8 @@ func UsageStale(k Kind) time.Duration {
 }
 
 // UsageStatus shows percentages spent, coloured by usage level.
-// A 5h window reading 80% or less is hidden beside a readable window of its
-// bucket (for Antigravity, its model family).
+// A 5h window reading 80% or less is hidden beside a readable longer window
+// of its bucket (for Antigravity, its model family).
 // Claude session-reported readings and readings older than UsageStale are '~'.
 // Antigravity is a session estimate and has no staleness mark: a window that
 // cannot be read is "—" in place of the percentage.
@@ -228,19 +228,20 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 	known := func(w *UsageWindow) bool {
 		return w != nil && w.Used != nil && *w.Used >= 0 && *w.Used <= 100 && w.Reset > now.Unix()
 	}
-	// A 5h window that reads 80% or less gives way to a readable window beside
-	// it. An unknown 5h window stays, as hiding it would claim it is low.
+	// A 5h window that reads 80% or less gives way to a readable longer window
+	// beside it. An unknown 5h window stays, as hiding it would claim it is low.
 	quiet := func(w *UsageWindow) bool {
 		return w != nil && w.Minutes == 300 && known(w) && math.Floor(*w.Used) <= 80
 	}
+	longer := func(w *UsageWindow) bool { return known(w) && w.Minutes > 300 }
 	labelled, buckets := len(u.Buckets) > 1, u.Buckets
 	if k == Antigravity {
 		buckets, labelled = antigravityBuckets(u.Buckets)
 		// Each window is its own bucket here, so a family's 5h window gives
-		// way only to a readable window of the same family.
+		// way only to a longer window of the same family.
 		readable := map[string]bool{}
 		for _, b := range buckets {
-			if !quiet(b.Primary) && known(b.Primary) {
+			if longer(b.Primary) {
 				readable[b.Name] = true
 			}
 		}
@@ -258,7 +259,7 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 				b.Secondary = &UsageWindow{Minutes: 10080}
 			}
 		}
-		if quiet(b.Primary) && known(b.Secondary) {
+		if quiet(b.Primary) && longer(b.Secondary) {
 			b.Primary = nil
 		}
 		name := b.Name

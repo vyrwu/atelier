@@ -112,9 +112,10 @@ func TestShortWindowShowsOnlyNearItsLimit(t *testing.T) {
 		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(30), Minutes: 300, Reset: now.Unix()}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}, true},
 		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: now.Unix()}}, true},
 		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, true},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(5), Reset: reset}}, true},
 	} {
 		got := renderUsage(tc.k, Usage{Observed: now, Buckets: []UsageBucket{tc.bucket}}, now)
-		if strings.Contains(got, " 5h ") != tc.five || (tc.k == Claude || tc.bucket.Secondary != nil) && !strings.Contains(got, " 7d ") {
+		if strings.Contains(got, " 5h ") != tc.five || (tc.k == Claude || tc.bucket.Secondary != nil && tc.bucket.Secondary.Minutes > 0) && !strings.Contains(got, " 7d ") {
 			t.Errorf("%s bucket %d: %q", tc.k, i, got)
 		}
 	}
@@ -221,6 +222,7 @@ func TestAntigravityWindowLabels(t *testing.T) {
 		{[]UsageBucket{window("weekly", 40)}, " 7d 40%"},
 		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 12h 1% 7d 3%"},
 		{[]UsageBucket{window("gemini-daily", 1), window("gemini-30m", 2)}, " 30m 2% 1d 1%"},
+		{[]UsageBucket{five, window("gemini-30m", 2)}, " 30m 2% 5h 9%"},
 		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 7d 2%"},
 		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 7d 2% gemini-pro: 5h 1%"},
 		{[]UsageBucket{five, window("weekly", 40)}, " weekly: 7d 40% gemini: 5h 9%"},
