@@ -189,7 +189,7 @@ func UsageStale(k Kind) time.Duration {
 }
 
 // UsageStatus shows percentages spent, coloured by usage level.
-// A 5h window shows only above 80% spent, unless nothing longer is reported.
+// A 5h window shows only above 80% spent, unless no other window is readable.
 // Claude session-reported readings and readings older than UsageStale are '~'.
 // Antigravity is a session estimate and has no staleness mark: a window that
 // cannot be read is "—" in place of the percentage.
@@ -224,35 +224,38 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 	if k != Antigravity && ((k == Claude && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute) {
 		text += "~"
 	}
+	known := func(w *UsageWindow) bool {
+		return w != nil && w.Used != nil && *w.Used >= 0 && *w.Used <= 100 && w.Reset > now.Unix()
+	}
+	// A 5h window not shown above 80% gives way to a readable window beside
+	// it, never to an unknown one: that would trade a reading for a dash.
 	quiet := func(w *UsageWindow) bool {
-		return w != nil && w.Minutes == 300 && (w.Used == nil || !(*w.Used > 80) || w.Reset <= now.Unix())
+		return w != nil && w.Minutes == 300 && !(known(w) && math.Floor(*w.Used) > 80)
 	}
 	labelled, buckets := len(u.Buckets) > 1, u.Buckets
 	if k == Antigravity {
 		buckets, labelled = antigravityBuckets(u.Buckets)
-		// Each window is its own bucket here, so a family's quiet 5h window
-		// gives way only to another window of the same family.
-		loud := map[string]bool{}
+		// Each window is its own bucket here, so a family's 5h window gives
+		// way only to a readable window of the same family.
+		readable := map[string]bool{}
 		for _, b := range buckets {
-			if !quiet(b.Primary) {
-				loud[b.Name] = true
+			if !quiet(b.Primary) && known(b.Primary) {
+				readable[b.Name] = true
 			}
 		}
-		buckets = slices.DeleteFunc(buckets, func(b UsageBucket) bool { return quiet(b.Primary) && loud[b.Name] })
+		buckets = slices.DeleteFunc(buckets, func(b UsageBucket) bool { return quiet(b.Primary) && readable[b.Name] })
 	}
 	previous := ""
 	for _, b := range buckets {
+		if quiet(b.Primary) && !quiet(b.Secondary) && known(b.Secondary) {
+			b.Primary = nil
+		} else if quiet(b.Secondary) && !quiet(b.Primary) && known(b.Primary) {
+			b.Secondary = nil
+		}
 		// Keep Claude's weekly slot even when the field is omitted. Hiding it
 		// made a partial response look like a complete balance.
 		if k == Claude && b.Secondary == nil {
 			b.Secondary = &UsageWindow{Minutes: 10080}
-		}
-		if b.Primary != nil && b.Secondary != nil {
-			if quiet(b.Primary) {
-				b.Primary = nil
-			} else if quiet(b.Secondary) {
-				b.Secondary = nil
-			}
 		}
 		name := b.Name
 		if name == "" {
@@ -284,7 +287,7 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 			if w.Minutes > 0 {
 				text += usageDuration(w.Minutes) + " "
 			}
-			if w.Used == nil || math.IsNaN(*w.Used) || math.IsInf(*w.Used, 0) || *w.Used < 0 || *w.Used > 100 || w.Reset <= now.Unix() {
+			if !known(w) {
 				text += "—"
 				continue
 			}

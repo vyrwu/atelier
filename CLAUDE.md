@@ -77,8 +77,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   that cannot be read is `—` instead of a percentage. An expired window is
   unknown. Percentage spent uses green/amber/red based
   on spent quota; the icon retains its brand colour. A 5h window renders only
-  above 80% spent (an unknown one is hidden), unless its bucket — for
-  Antigravity, its model family — reports no other window.
+  when its shown (floored) percentage is above 80, unless its bucket — for
+  Antigravity, its model family — has no other readable window: it never
+  gives way to a `—`.
 - Lifecycle: create → **active**; `M-d` delete → Trash (kill processes, keep on
   disk); Trash `↵` restore (resume); Trash `M-d` delete permanently (confirm).
   `Retired bool` + `RetiredAt` on the workspace (zero value = active, no migration).

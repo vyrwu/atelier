@@ -96,23 +96,33 @@ func TestShortWindowShowsOnlyNearItsLimit(t *testing.T) {
 	bucket := func(five *float64) UsageBucket {
 		return UsageBucket{Primary: &UsageWindow{Used: five, Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}
 	}
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		k      Kind
 		bucket UsageBucket
 		five   bool
 	}{
 		{Claude, bucket(pct(50)), false},
-		{Claude, bucket(pct(80)), false},
+		{Claude, bucket(pct(80.9)), false}, // shown as 80%, not above it
 		{Claude, bucket(nil), false},
-		{Claude, bucket(pct(80.5)), true},
+		{Claude, bucket(pct(81)), true},
+		{Claude, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, true},
 		{Codex, bucket(pct(20)), false},
 		{Codex, bucket(pct(95)), true},
+		{Codex, bucket(pct(150)), false},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(95), Minutes: 300, Reset: now.Unix()}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}, false},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: now.Unix()}}, true},
 		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, true},
 	} {
 		got := renderUsage(tc.k, Usage{Observed: now, Buckets: []UsageBucket{tc.bucket}}, now)
-		if strings.Contains(got, " 5h ") != tc.five || (tc.bucket.Secondary != nil && !strings.Contains(got, " 7d ")) {
-			t.Errorf("%s %+v: %q", tc.k, tc.bucket.Primary.Used, got)
+		if strings.Contains(got, " 5h ") != tc.five || (tc.k == Claude || tc.bucket.Secondary != nil) && !strings.Contains(got, " 7d ") {
+			t.Errorf("%s bucket %d: %q", tc.k, i, got)
 		}
+	}
+	// Each Codex bucket is judged on its own.
+	two := Usage{Observed: now, Buckets: []UsageBucket{bucket(pct(20)), bucket(pct(90))}}
+	two.Buckets[0].ID, two.Buckets[1].ID = "codex", "spark"
+	if got := renderUsage(Codex, two, now); strings.Count(got, " 5h ") != 1 || !strings.Contains(got, "spark: 5h") {
+		t.Errorf("two Codex buckets = %q", got)
 	}
 	if got := renderUsage(Claude, Usage{}, now); strings.Contains(got, "5h") || !strings.Contains(got, "7d —") {
 		t.Errorf("unknown Claude usage = %q", got)
@@ -201,11 +211,14 @@ func TestAntigravityWindowLabels(t *testing.T) {
 		return strings.TrimPrefix(got, "\U00100002")
 	}
 	five, weekly := window("gemini-5h", 9.8), window("gemini-weekly", 2.5)
+	expired := window("gemini-weekly", 2.5)
+	expired.Primary.Reset = now.Unix()
 	for _, tc := range []struct {
 		buckets []UsageBucket
 		want    string
 	}{
 		{[]UsageBucket{weekly, five}, " 7d 2%"},
+		{[]UsageBucket{expired, five}, " 5h 9% 7d —"},
 		{[]UsageBucket{weekly, window("gemini-5h", 85)}, " 5h 85% 7d 2%"},
 		{[]UsageBucket{window("weekly", 40)}, " 7d 40%"},
 		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 12h 1% 7d 3%"},
