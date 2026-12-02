@@ -25,11 +25,12 @@ func TestGrokQuotaFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := renderUsage(Grok, u, now); !strings.Contains(got, "7d ") || !strings.Contains(got, "25%") {
+	if got, weekly := renderUsage(Grok, u, now); !weekly || strings.Contains(got, "7d") || !strings.Contains(got, "25%") {
 		t.Fatal(got)
 	}
+	// An unlabelled figure reads as weekly, so any other period is named.
 	u.Buckets[0].Primary.Minutes = 0
-	if got := renderUsage(Grok, u, now); strings.Contains(got, "0m") || !strings.Contains(got, "25%") {
+	if got, weekly := renderUsage(Grok, u, now); weekly || strings.Contains(got, "0m") || !strings.Contains(got, "plan #[fg=colour71]25%") {
 		t.Fatalf("unknown duration rendered incorrectly: %s", got)
 	}
 }
@@ -58,7 +59,7 @@ func TestGrokBillingResponse(t *testing.T) {
 		if w.Minutes != 10080 || !w.Native || u.Source != "native" || w.Reset != 1794753681 {
 			t.Fatalf("window = %+v", w)
 		}
-		rendered := renderUsage(Grok, u, now)
+		rendered := render(Grok, u, now)
 		want := used
 		if want == "1.0" {
 			want = "1"

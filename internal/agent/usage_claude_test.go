@@ -27,8 +27,8 @@ func TestDecodeClaudeNativeUsage(t *testing.T) {
 	if b.Primary.Reset != time.Date(2026, 11, 3, 18, 10, 0, 0, time.UTC).Unix() {
 		t.Errorf("5h reset = %v", time.Unix(b.Primary.Reset, 0))
 	}
-	got := renderUsage(Claude, u, now)
-	if !strings.Contains(got, "7d #[fg=colour167]100%") || strings.Contains(got, "5h") {
+	got := render(Claude, u, now)
+	if !strings.Contains(got, "#[fg=colour167]100%") || strings.Contains(got, "5h") || strings.Contains(got, "7d") {
 		t.Errorf("native usage display = %s", got)
 	}
 	if strings.Contains(got, "~") {
