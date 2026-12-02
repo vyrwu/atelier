@@ -331,9 +331,10 @@ func renderUsage(k Kind, u Usage, now time.Time) (text string, weekly bool) {
 
 // antigravityBuckets reads each quota key, such as "gemini-5h" or
 // "gemini-weekly", as a model family and a window length, and orders the
-// windows by family, the weekly one first and the rest shortest first. A window is named by its family, or by
-// its whole key when its length is unknown. Labels appear only when there is
-// more than one family or an unknown length. The cached reading is not modified.
+// windows by family, the weekly one first and the rest shortest first. A
+// window is named by its family, or by its whole key when its length is
+// unknown. Labels appear only when there is more than one family or an unknown
+// length. The cached reading is not modified.
 func antigravityBuckets(in []UsageBucket) (out []UsageBucket, labelled bool) {
 	families := map[string]bool{}
 	for _, b := range in {

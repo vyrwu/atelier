@@ -155,6 +155,10 @@ func TestUsageStatusNamesTheWeekOnce(t *testing.T) {
 	if got := UsageStatus(map[Kind]Usage{Grok: plan}, now); strings.Contains(got, "7d") || !strings.HasSuffix(got, " spent") {
 		t.Errorf("status without a weekly window = %q", got)
 	}
+	gemini := Usage{Observed: now, Buckets: []UsageBucket{{ID: "gemini-weekly", Primary: &UsageWindow{Used: &spent, Reset: now.Add(time.Hour).Unix()}}}}
+	if got := UsageStatus(map[Kind]Usage{Antigravity: gemini}, now); strings.Count(got, "7d") != 1 || !strings.HasSuffix(got, " 7d spent") {
+		t.Errorf("Antigravity weekly status = %q", got)
+	}
 }
 
 func TestDecodeCodexUsage(t *testing.T) {
