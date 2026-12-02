@@ -82,10 +82,40 @@ func TestClaudePartialCaptureKeepsBothWindows(t *testing.T) {
 
 func TestClaudeMissingWindowIsVisible(t *testing.T) {
 	used := 85.0
-	u := Usage{Observed: time.Now(), Buckets: []UsageBucket{{Secondary: &UsageWindow{Used: &used, Minutes: 10080, Reset: 2000000000}}}}
+	u := Usage{Observed: time.Now(), Buckets: []UsageBucket{{Primary: &UsageWindow{Used: &used, Minutes: 300, Reset: 2000000000}}}}
 	got := renderUsage(Claude, u, time.Now())
-	if !strings.Contains(got, "5h —") || !strings.Contains(got, "7d ") {
+	if !strings.Contains(got, "5h ") || !strings.Contains(got, "7d —") {
 		t.Errorf("missing window disappeared: %s", got)
+	}
+}
+
+func TestShortWindowShowsOnlyNearItsLimit(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(time.Hour).Unix()
+	pct := func(v float64) *float64 { return &v }
+	bucket := func(five *float64) UsageBucket {
+		return UsageBucket{Primary: &UsageWindow{Used: five, Minutes: 300, Reset: reset}, Secondary: &UsageWindow{Used: pct(10), Minutes: 10080, Reset: reset}}
+	}
+	for _, tc := range []struct {
+		k      Kind
+		bucket UsageBucket
+		five   bool
+	}{
+		{Claude, bucket(pct(50)), false},
+		{Claude, bucket(pct(80)), false},
+		{Claude, bucket(nil), false},
+		{Claude, bucket(pct(80.5)), true},
+		{Codex, bucket(pct(20)), false},
+		{Codex, bucket(pct(95)), true},
+		{Codex, UsageBucket{Primary: &UsageWindow{Used: pct(20), Minutes: 300, Reset: reset}}, true},
+	} {
+		got := renderUsage(tc.k, Usage{Observed: now, Buckets: []UsageBucket{tc.bucket}}, now)
+		if strings.Contains(got, " 5h ") != tc.five || (tc.bucket.Secondary != nil && !strings.Contains(got, " 7d ")) {
+			t.Errorf("%s %+v: %q", tc.k, tc.bucket.Primary.Used, got)
+		}
+	}
+	if got := renderUsage(Claude, Usage{}, now); strings.Contains(got, "5h") || !strings.Contains(got, "7d —") {
+		t.Errorf("unknown Claude usage = %q", got)
 	}
 }
 
@@ -175,15 +205,16 @@ func TestAntigravityWindowLabels(t *testing.T) {
 		buckets []UsageBucket
 		want    string
 	}{
-		{[]UsageBucket{weekly, five}, " 5h 9% 7d 2%"},
+		{[]UsageBucket{weekly, five}, " 7d 2%"},
+		{[]UsageBucket{weekly, window("gemini-5h", 85)}, " 5h 85% 7d 2%"},
 		{[]UsageBucket{window("weekly", 40)}, " 7d 40%"},
-		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 5h 9% 12h 1% 7d 3%"},
+		{[]UsageBucket{window("gemini-12h", 1), five, window("gemini-7d", 3)}, " 12h 1% 7d 3%"},
 		{[]UsageBucket{window("gemini-daily", 1), window("gemini-30m", 2)}, " 30m 2% 1d 1%"},
-		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 5h 9% 7d 2%"},
-		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 5h 9% 7d 2% gemini-pro: 5h 1%"},
+		{[]UsageBucket{weekly, five, window("claude-5h", 50)}, " claude: 5h 50% gemini: 7d 2%"},
+		{[]UsageBucket{five, window("gemini-pro-5h", 1), weekly}, " gemini: 7d 2% gemini-pro: 5h 1%"},
 		{[]UsageBucket{five, window("weekly", 40)}, " weekly: 7d 40% gemini: 5h 9%"},
 		{[]UsageBucket{window("tokens", 20)}, " tokens: 20%"},
-		{[]UsageBucket{five, window("gemini-tokens", 20), weekly}, " gemini: 5h 9% 7d 2% gemini-tokens: 20%"},
+		{[]UsageBucket{five, window("gemini-tokens", 20), weekly}, " gemini: 7d 2% gemini-tokens: 20%"},
 		{[]UsageBucket{window("gemini-36h", 1), window("gemini-05h", 2), window("gemini-90m", 3)}, " gemini-05h: 2% gemini-36h: 1% gemini-90m: 3%"},
 		// The cache is hand-editable JSON; a missing window must not crash the bar.
 		{[]UsageBucket{{ID: "gemini-5h"}}, " gemini-5h: —"},

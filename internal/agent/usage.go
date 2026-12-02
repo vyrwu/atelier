@@ -189,6 +189,7 @@ func UsageStale(k Kind) time.Duration {
 }
 
 // UsageStatus shows percentages spent, coloured by usage level.
+// A 5h window shows only above 80% spent, unless nothing longer is reported.
 // Claude session-reported readings and readings older than UsageStale are '~'.
 // Antigravity is a session estimate and has no staleness mark: a window that
 // cannot be read is "—" in place of the percentage.
@@ -216,27 +217,41 @@ func renderUsage(k Kind, u Usage, now time.Time) string {
 	text := fmt.Sprintf("#[fg=colour%d]%s", color, k.Glyph()) + usageDim
 	if len(u.Buckets) == 0 {
 		if k == Claude {
-			return text + " 5h — 7d —"
+			return text + " 7d —"
 		}
 		return text + " —"
 	}
 	if k != Antigravity && ((k == Claude && u.Source != "native") || now.Sub(u.Observed) > UsageStale(k)+time.Minute) {
 		text += "~"
 	}
+	quiet := func(w *UsageWindow) bool {
+		return w != nil && w.Minutes == 300 && (w.Used == nil || !(*w.Used > 80) || w.Reset <= now.Unix())
+	}
 	labelled, buckets := len(u.Buckets) > 1, u.Buckets
 	if k == Antigravity {
 		buckets, labelled = antigravityBuckets(u.Buckets)
+		// Each window is its own bucket here, so a family's quiet 5h window
+		// gives way only to another window of the same family.
+		loud := map[string]bool{}
+		for _, b := range buckets {
+			if !quiet(b.Primary) {
+				loud[b.Name] = true
+			}
+		}
+		buckets = slices.DeleteFunc(buckets, func(b UsageBucket) bool { return quiet(b.Primary) && loud[b.Name] })
 	}
 	previous := ""
 	for _, b := range buckets {
-		// Keep the two labelled Claude slots even when one field is omitted.
-		// Hiding the slot made a partial response look like a complete balance.
-		if k == Claude {
-			if b.Primary == nil {
-				b.Primary = &UsageWindow{Minutes: 300}
-			}
-			if b.Secondary == nil {
-				b.Secondary = &UsageWindow{Minutes: 10080}
+		// Keep Claude's weekly slot even when the field is omitted. Hiding it
+		// made a partial response look like a complete balance.
+		if k == Claude && b.Secondary == nil {
+			b.Secondary = &UsageWindow{Minutes: 10080}
+		}
+		if b.Primary != nil && b.Secondary != nil {
+			if quiet(b.Primary) {
+				b.Primary = nil
+			} else if quiet(b.Secondary) {
+				b.Secondary = nil
 			}
 		}
 		name := b.Name

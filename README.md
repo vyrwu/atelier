@@ -261,7 +261,8 @@ tmux -L atelier               atelier's own server; your tmux is untouched
   the native transcript path in `.atelier/antigravity/` when its TUI reports it.
 - **Usage** is each provider's own reading: Codex's every minute, Claude's
   after each turn or every 15 minutes. `~` marks a reading that may be out of
-  date; `—` means unknown. Grok reads the account balance behind its native `/usage` view once a
+  date; `—` means unknown. A `5h` window shows only above 80% spent, beside
+  the weekly one; with no longer window reported, it always shows. Grok reads the account balance behind its native `/usage` view once a
   minute through the CLI's ACP billing endpoint, including on Grok Build 1.0.70.
   Antigravity shows the percentage spent for each reported quota window,
   labelled by length like Claude's (`5h`, `7d`) and by model family when it
