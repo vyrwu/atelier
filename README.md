@@ -159,9 +159,11 @@ in others.
 | Swap | `y` swap · `n` cancel · `Tab` next agent (choose the current one for a fresh conversation) |
 
 Pull requests are grouped by repository, each header counting its PRs by
-state. Only open and draft PRs are listed at first; `M-A` (Alt-Shift-a) shows
-the merged and closed ones too, and `M-A` again hides them. The `all │ active`
-switch in the title line shows which is on, and each space keeps its choice.
+state, as each row in Spaces does; a PR in a merge queue counts under the
+queue's amber icon. Only open and draft PRs are listed at first; `M-A`
+(Alt-Shift-a) shows the merged and closed ones too, and `M-A` again hides
+them. The `all │ active` switch in the title line shows which is on, and each
+space keeps its choice.
 
 In a PR's diff window, `M-e` opens its checks; in its checks window, `M-d` goes
 back to the diff.
