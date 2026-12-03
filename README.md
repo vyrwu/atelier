@@ -273,9 +273,12 @@ tmux -L atelier               atelier's own server; your tmux is untouched
   labelled by length like Claude's and by model family when it
   reports more than one; a window of unknown length keeps its native name.
   At 90% spent, it also shows the time until reset. Readings come from a
-  running `agy` session and switch when it reports a different account. The
-  figure is an estimate and is not marked `~`. A window that cannot be read,
-  including an unknown or expired one, shows `—` instead of a percentage.
+  running `agy` session, and switch when it reports a different account, or
+  from `agy`'s own `/usage` once they are 15 minutes old, while the last
+  session report carried a signed-in account, so a window that resets
+  between sessions is read again. They are not marked `~`. A window
+  that cannot be read, including an unknown or expired one, shows `—`
+  instead of a percentage.
   Token counts are never treated as subscription quotas.
 - **Codex runs without its sandbox and approval prompts.** A worktree's git
   data lives in its source repository, outside the space, so the sandbox

@@ -13,13 +13,17 @@ import (
 	"github.com/vyrwu/atelier/internal/core"
 )
 
-// RefreshUsage fetches account metadata at most once per minute per agent,
-// however many turns end or status lines ask. Native metadata commands never
-// spend model tokens; unsupported readings remain unknown.
+// RefreshUsage fetches account metadata at most once per minute per agent
+// (Antigravity: per UsageStale), however many turns end or status lines ask.
+// Native metadata commands never spend model tokens; unsupported readings
+// remain unknown.
 func RefreshUsage(k Kind) error {
-	// Antigravity supplies its quota through the live status line.
 	if k == Antigravity {
-		return nil
+		// A signed-out agy waits on a sign-in URL: ask only while its sessions'
+		// last report named an account.
+		if state := LoadUsage(k).Antigravity; state == nil || state.Account == "" {
+			return nil
+		}
 	}
 	path := usagePath(k)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -31,7 +35,13 @@ func RefreshUsage(k Kind) error {
 	}
 	defer unlock()
 	attempt := path + ".attempt"
-	if fi, err := os.Stat(attempt); err == nil && time.Since(fi.ModTime()) < time.Minute {
+	// Only the status job fetches Antigravity, once its reading is stale; a
+	// failed fetch waits as long, rather than starting agy every minute.
+	gap := time.Minute
+	if k == Antigravity {
+		gap = UsageStale(k)
+	}
+	if fi, err := os.Stat(attempt); err == nil && time.Since(fi.ModTime()) < gap {
 		return nil
 	}
 	if err := os.WriteFile(attempt, nil, 0o600); err != nil {
@@ -45,11 +55,13 @@ func RefreshUsage(k Kind) error {
 		u, err = readGrokUsage()
 	case Codex:
 		u, err = readCodexUsage()
+	case Antigravity:
+		u, err = readAntigravityUsage()
 	default:
 		return fmt.Errorf("unsupported quota provider %q", k)
 	}
 	if err != nil {
-		return err // retain the previous observation, visibly marked stale
+		return err // retain the previous observation
 	}
 	// Serialize with status-line capture, which must re-check whether a fresh
 	// native reading won the race before writing session headers over it.
@@ -58,6 +70,9 @@ func RefreshUsage(k Kind) error {
 		return err
 	}
 	defer unlockCache()
+	if k == Antigravity {
+		u = withAntigravityAccount(u, LoadUsage(k))
+	}
 	return saveUsage(k, u)
 }
 

@@ -193,7 +193,7 @@ func TestAntigravityCaptureAndResume(t *testing.T) {
 	}
 	aged := render(Antigravity, u, now.Add(UsageStale(Antigravity)+2*time.Minute))
 	if strings.Contains(aged, "~") || !strings.Contains(aged, "20%") {
-		t.Fatalf("aged estimate = %s", aged)
+		t.Fatalf("aged reading = %s", aged)
 	}
 	expired := render(Antigravity, u, now.Add(2*time.Hour))
 	if strings.Contains(expired, "%") || strings.Contains(expired, "~") || !strings.Contains(expired, "—") {

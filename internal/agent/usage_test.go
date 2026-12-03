@@ -234,7 +234,7 @@ func TestAntigravityWindowLabels(t *testing.T) {
 	show := func(buckets ...UsageBucket) string {
 		got := plain(Antigravity, Usage{Observed: now, Buckets: buckets}, now)
 		if strings.Contains(got, "~") {
-			t.Fatalf("antigravity estimate marked stale: %s", got)
+			t.Fatalf("antigravity reading marked stale: %s", got)
 		}
 		return got
 	}
