@@ -68,8 +68,8 @@ func decodeAntigravityUsage(data []byte, now time.Time) (Usage, error) {
 			switch {
 			case b.ID == "" || reset <= now.Unix():
 			case b.Disabled:
-				// As the capture records it, so a TUI replaying its last
-				// enabled sample cannot bring the window back.
+				// Kept until its reset, so a TUI replaying its last enabled
+				// sample cannot bring the window back.
 				if u.Antigravity.Disabled == nil {
 					u.Antigravity.Disabled = map[string]int64{}
 				}

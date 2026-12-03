@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// agy 1.5.18 `-p /usage --output-format json`, descriptions trimmed.
+// agy 1.5.18 `-p /usage --output-format json`, descriptions trimmed, plus a
+// made-up disabled window: real output had none.
 const agyUsage = `{"conversation_id":"","status":"SUCCESS","response":"…","duration_seconds":0,"num_turns":0,
 "usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},
 "command":{"name":"usage","data":{"groups":[
@@ -39,6 +40,23 @@ func TestDecodeAntigravityUsage(t *testing.T) {
 	}
 	if got := plain(Antigravity, u, agyNow); got != " 8%" {
 		t.Errorf("fetched Antigravity usage = %q", got)
+	}
+}
+
+func TestDecodeAntigravityUsageSkipsUnreadableWindows(t *testing.T) {
+	data, _ := json.Marshal(map[string]any{"status": "SUCCESS", "command": map[string]any{"name": "usage", "data": map[string]any{
+		"groups": []any{map[string]any{"buckets": []any{
+			map[string]any{"remaining_fraction": 0.5, "reset_time": "2026-12-04T00:00:00Z"},
+			map[string]any{"id": "null", "reset_time": "2026-12-04T00:00:00Z"},
+			map[string]any{"id": "over", "remaining_fraction": 1.5, "reset_time": "2026-12-04T00:00:00Z"},
+			map[string]any{"id": "under", "remaining_fraction": -0.1, "reset_time": "2026-12-04T00:00:00Z"},
+			map[string]any{"id": "now", "remaining_fraction": 0.5, "reset_time": agyNow},
+			map[string]any{"id": "ok", "remaining_fraction": 0.5, "reset_time": "2026-12-04T00:00:00Z"},
+		}}},
+	}}})
+	u, err := decodeAntigravityUsage(data, agyNow)
+	if err != nil || len(u.Buckets) != 1 || u.Buckets[0].ID != "ok" || u.Antigravity.Disabled != nil {
+		t.Errorf("unreadable windows = %+v, %v", u, err)
 	}
 }
 
@@ -75,6 +93,8 @@ func TestAntigravityNativeReadingJoinsCaptures(t *testing.T) {
 	if withAntigravityAccount(native, Usage{}).Antigravity != nil {
 		t.Fatal("a native reading claimed an account no TUI reported")
 	}
+	enabled := native
+	enabled.Antigravity = &antigravityQuotaCache{}
 	now := agyNow
 	capture := func(instance string, quota map[string]any) Usage {
 		t.Helper()
@@ -92,6 +112,9 @@ func TestAntigravityNativeReadingJoinsCaptures(t *testing.T) {
 	u := withAntigravityAccount(native, captured)
 	if u.Antigravity.Account != captured.Antigravity.Account || len(u.Antigravity.Disabled) != 1 || u.Antigravity.Disabled["gemini-5h"] != 0 {
 		t.Fatalf("native state = %+v, captured %+v", u.Antigravity, captured.Antigravity)
+	}
+	if d := withAntigravityAccount(enabled, captured).Antigravity.Disabled; d != nil {
+		t.Fatalf("a native reading with every window enabled kept %v disabled", d)
 	}
 	if err := saveUsage(Antigravity, u); err != nil {
 		t.Fatal(err)
