@@ -305,7 +305,7 @@ Antigravity reports quota and runtime status through a session-only settings
 overlay. Once a reading is 15 minutes old, its print-mode `/usage` answers
 from the account without a model turn or a conversation, so a window that
 resets after the last session is read again rather than left unknown. It is
-asked only once a session has reported a signed-in account, since a signed-out
+asked only while a session's last report carried a signed-in account, since a signed-out
 CLI waits on a sign-in URL, and a failed fetch waits 15 minutes before it is
 tried again. Readings are shown without a
 staleness mark; a window that cannot be read renders unknown. A pending tool

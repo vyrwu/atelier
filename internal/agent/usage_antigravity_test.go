@@ -149,4 +149,7 @@ func TestAntigravityRefreshWaitsForASignedInSession(t *testing.T) {
 	if err := RefreshUsage(Antigravity); err == nil {
 		t.Fatal("a signed-in account was not fetched")
 	}
+	if err := RefreshUsage(Codex); err == nil {
+		t.Fatal("the Antigravity guard held back another agent")
+	}
 }
