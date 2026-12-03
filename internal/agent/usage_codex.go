@@ -27,7 +27,13 @@ func RefreshUsage(k Kind) error {
 	}
 	defer unlock()
 	attempt := path + ".attempt"
-	if fi, err := os.Stat(attempt); err == nil && time.Since(fi.ModTime()) < time.Minute {
+	// Only the status job fetches Antigravity, once its reading is stale; a
+	// failed fetch waits as long, rather than starting agy every minute.
+	gap := time.Minute
+	if k == Antigravity {
+		gap = UsageStale(k)
+	}
+	if fi, err := os.Stat(attempt); err == nil && time.Since(fi.ModTime()) < gap {
 		return nil
 	}
 	if err := os.WriteFile(attempt, nil, 0o600); err != nil {
@@ -47,7 +53,7 @@ func RefreshUsage(k Kind) error {
 		return fmt.Errorf("unsupported quota provider %q", k)
 	}
 	if err != nil {
-		return err // retain the previous observation, visibly marked stale
+		return err // retain the previous observation
 	}
 	// Serialize with status-line capture, which must re-check whether a fresh
 	// native reading won the race before writing session headers over it.
@@ -57,8 +63,7 @@ func RefreshUsage(k Kind) error {
 	}
 	defer unlockCache()
 	if k == Antigravity {
-		// The same login as its TUIs: keep the account their captures merge on.
-		u.Antigravity = LoadUsage(k).Antigravity
+		u = withAntigravityAccount(u, LoadUsage(k))
 	}
 	return saveUsage(k, u)
 }

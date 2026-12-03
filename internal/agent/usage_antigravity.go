@@ -61,17 +61,39 @@ func decodeAntigravityUsage(data []byte, now time.Time) (Usage, error) {
 	if len(result.Command.Data.Groups) == 0 {
 		return Usage{}, fmt.Errorf("antigravity: no quota groups in /usage response")
 	}
-	u := Usage{Observed: now, Source: "native"}
+	u := Usage{Observed: now, Source: "native", Antigravity: &antigravityQuotaCache{}}
 	for _, g := range result.Command.Data.Groups {
 		for _, b := range g.Buckets {
-			q := b.Remaining
-			if b.ID == "" || b.Disabled || q == nil || *q < 0 || *q > 1 || b.Reset.Unix() <= now.Unix() {
-				continue
+			reset, q := b.Reset.Unix(), b.Remaining
+			switch {
+			case b.ID == "" || reset <= now.Unix():
+			case b.Disabled:
+				// As the capture records it, so a TUI replaying its last
+				// enabled sample cannot bring the window back.
+				if u.Antigravity.Disabled == nil {
+					u.Antigravity.Disabled = map[string]int64{}
+				}
+				u.Antigravity.Disabled[b.ID] = reset
+			case q != nil && *q >= 0 && *q <= 1:
+				used := antigravitySpent(*q)
+				u.Buckets = append(u.Buckets, UsageBucket{ID: b.ID, Name: b.ID, Primary: &UsageWindow{Used: &used, Reset: reset}})
 			}
-			used := antigravitySpent(*q)
-			u.Buckets = append(u.Buckets, UsageBucket{ID: b.ID, Name: b.ID, Primary: &UsageWindow{Used: &used, Reset: b.Reset.Unix()}})
 		}
 	}
 	slices.SortFunc(u.Buckets, func(a, b UsageBucket) int { return cmp.Compare(a.ID, b.ID) })
 	return u, nil
+}
+
+// withAntigravityAccount files a native reading under the account the TUIs
+// last captured: /usage names none, and runs under the same login. Before any
+// capture there is no account to claim, and the first TUI report takes over.
+func withAntigravityAccount(native, cached Usage) Usage {
+	if cached.Antigravity == nil {
+		native.Antigravity = nil
+		return native
+	}
+	state := *native.Antigravity
+	state.Account = cached.Antigravity.Account
+	native.Antigravity = &state
+	return native
 }

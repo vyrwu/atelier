@@ -67,9 +67,11 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   `local_command=usage` and zero turns/cost. Antigravity uses
   `agy -p /usage --output-format json --log-file /dev/null` (each run would
   otherwise leave a log file), validating `command.name=usage`, `SUCCESS`, and
-  zero turns/tokens/conversation; it keeps the account its TUIs captured and,
-  like them, skips unstarted (zero-reset) and disabled windows; its turn-end
-  hook does not refresh. Reset dates are parsed in UTC;
+  zero turns/tokens/conversation (agy ≥ 1.1.11 answers it natively); it keeps
+  the account its TUIs captured, replaces their disabled windows with its own,
+  and like them skips unstarted (zero-reset) windows. Its turn-end hook does
+  not refresh, and a failed fetch is retried only after 15 min. Reset dates
+  are parsed in UTC;
   unsupported output fails closed. Claude spaces also use local `statusLine`
   settings as a fallback to capture native JSON with
   `atelier usage claude`, chaining any existing custom command without editing

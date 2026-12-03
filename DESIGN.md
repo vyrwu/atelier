@@ -302,9 +302,10 @@ Grok quota refresh uses its native ACP billing endpoint, also used by `/usage`.
 Missing or expired quota data renders unknown. No model call or token count
 estimates an account balance, and credentials remain owned by the provider CLI.
 Antigravity reports quota and runtime status through a session-only settings
-overlay. Between sessions, its print-mode `/usage` answers from the account
-without a model turn or a conversation, so a window that resets after the last
-session is read again rather than left unknown. Readings are shown without a
+overlay. Once a reading is 15 minutes old, its print-mode `/usage` answers
+from the account without a model turn or a conversation, so a window that
+resets after the last session is read again rather than left unknown. A
+failed fetch waits as long before it is tried again. Readings are shown without a
 staleness mark; a window that cannot be read renders unknown. A pending tool
 confirmation marks the space blocked.
 
