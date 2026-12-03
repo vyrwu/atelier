@@ -13,8 +13,8 @@ import (
 	"github.com/vyrwu/atelier/internal/core"
 )
 
-// RefreshUsage fetches account metadata at most once per minute per agent,
-// however many turns end or status lines ask. Native metadata commands never
+// RefreshUsage fetches account metadata at most once per minute per agent
+// (Antigravity: per UsageStale), however many turns end or status lines ask. Native metadata commands never
 // spend model tokens; unsupported readings remain unknown.
 func RefreshUsage(k Kind) error {
 	path := usagePath(k)

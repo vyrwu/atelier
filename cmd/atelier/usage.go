@@ -42,8 +42,9 @@ func usage(args []string) error {
 	}
 	prior := status()
 	fmt.Println(prior)
-	// Agents refresh their own reading when a turn ends. Fetch here only what
-	// has gone stale without one, by each agent's own measure of stale.
+	// Agents refresh their own reading when a turn ends (Antigravity through its
+	// status line). Fetch here only what has gone stale without one, by each
+	// agent's own measure of stale.
 	var refresh sync.WaitGroup
 	for _, k := range kinds {
 		if time.Since(agent.LoadUsage(k).Observed) > agent.UsageStale(k) {
