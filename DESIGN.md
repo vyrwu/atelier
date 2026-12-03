@@ -302,7 +302,9 @@ Grok quota refresh uses its native ACP billing endpoint, also used by `/usage`.
 Missing or expired quota data renders unknown. No model call or token count
 estimates an account balance, and credentials remain owned by the provider CLI.
 Antigravity reports quota and runtime status through a session-only settings
-overlay. That figure is the session's own reading and is shown without a
+overlay. Between sessions, its print-mode `/usage` answers from the account
+without a model turn or a conversation, so a window that resets after the last
+session is read again rather than left unknown. Readings are shown without a
 staleness mark; a window that cannot be read renders unknown. A pending tool
 confirmation marks the space blocked.
 
@@ -353,9 +355,10 @@ predictable failure mode. They are enforced in review.
   CLI (about 4s of CPU) and whose sessions report their own status line. Neither fetch blocks rendering or agent
   startup. Current Claude Code has a non-interactive native `/usage` command;
   session status-line payloads are a fallback for versions without it. Cached
-  and expired observations are marked explicitly. Antigravity has no separate
-  account fetch, so its session reading is shown as-is and only an unreadable
-  window is marked unknown.
+  and expired observations are marked explicitly. Antigravity's sessions report
+  through their status line, so its native print-mode `/usage` (no model turn)
+  runs only once a reading is 15 minutes old; its readings are shown without a
+  staleness mark and only an unreadable window is marked unknown.
 - **No plugin system, ever.**
 - **Delete dead code** rather than keeping it around.
 - **A feature ships only after it has been wanted three separate times.** Open

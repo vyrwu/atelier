@@ -55,7 +55,8 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   inherits the terminal canvas instead of painting its own dark background.
 - Allowances: `atelier usage` is tmux's asynchronous status job. It renders
   cached account quotas immediately and refetches stale readings
-  (`UsageStale`: Codex 1 min, Claude 15 min — its `/usage` boots the CLI);
+  (`UsageStale`: Codex 1 min, Claude 15 min — its `/usage` boots the CLI —
+  and Antigravity 15 min, as its sessions report through the status line);
   a finished turn's hook refreshes that agent detached
   (`atelier usage refresh <agent>`), at most once a minute each (shared file
   locks; no model calls). Codex uses
@@ -63,7 +64,12 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   initializes ACP v1 and calls `_x.ai/billing`, without creating a session or
   sending a prompt. Its weekly period enum is USAGE_PERIOD_TYPE_WEEKLY.
   Claude uses native `claude -p /usage`, validating
-  `local_command=usage` and zero turns/cost. Reset dates are parsed in UTC;
+  `local_command=usage` and zero turns/cost. Antigravity uses
+  `agy -p /usage --output-format json --log-file /dev/null` (each run would
+  otherwise leave a log file), validating `command.name=usage`, `SUCCESS`, and
+  zero turns/tokens/conversation; it keeps the account its TUIs captured and,
+  like them, skips unstarted (zero-reset) and disabled windows; its turn-end
+  hook does not refresh. Reset dates are parsed in UTC;
   unsupported output fails closed. Claude spaces also use local `statusLine`
   settings as a fallback to capture native JSON with
   `atelier usage claude`, chaining any existing custom command without editing
@@ -73,8 +79,8 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   only, partitioned by agent config directory. Applicable native windows take
   precedence; captures can restore an expired window with a newer reset.
   `~` means a Claude session reading or a stale Codex, Grok, or Claude cache.
-  Antigravity has no `~`: its status-line figure is an estimate, and a window
-  that cannot be read is `—` instead of a percentage. An expired window is
+  Antigravity has no `~`: a window that cannot be read is `—` instead of a
+  percentage. An expired window is
   unknown. Percentage spent uses green/amber/red based
   on spent quota; the icon retains its brand colour. The weekly window leads
   each agent unlabelled and the line ends `7d spent` (only when one is shown);

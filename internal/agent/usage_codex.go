@@ -17,10 +17,6 @@ import (
 // however many turns end or status lines ask. Native metadata commands never
 // spend model tokens; unsupported readings remain unknown.
 func RefreshUsage(k Kind) error {
-	// Antigravity supplies its quota through the live status line.
-	if k == Antigravity {
-		return nil
-	}
 	path := usagePath(k)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -45,6 +41,8 @@ func RefreshUsage(k Kind) error {
 		u, err = readGrokUsage()
 	case Codex:
 		u, err = readCodexUsage()
+	case Antigravity:
+		u, err = readAntigravityUsage()
 	default:
 		return fmt.Errorf("unsupported quota provider %q", k)
 	}
@@ -58,6 +56,10 @@ func RefreshUsage(k Kind) error {
 		return err
 	}
 	defer unlockCache()
+	if k == Antigravity {
+		// The same login as its TUIs: keep the account their captures merge on.
+		u.Antigravity = LoadUsage(k).Antigravity
+	}
 	return saveUsage(k, u)
 }
 

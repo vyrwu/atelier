@@ -180,7 +180,8 @@ const usageDim = "#[fg=colour245,nobold]"
 // turns ends. The fetch sets the age: Codex's app-server answers in a tenth of
 // a second of CPU, so its reading stays a minute fresh. Claude's /usage boots
 // the whole CLI, about 4s of CPU and 0.5GB, so its reading waits for a turn,
-// its own status line while a session runs, or 15 minutes.
+// its own status line while a session runs, or 15 minutes. Antigravity's
+// sessions report through their status line, so its /usage also waits 15.
 func UsageStale(k Kind) time.Duration {
 	if k == Codex || k == Grok {
 		return time.Minute
@@ -194,8 +195,8 @@ func UsageStale(k Kind) time.Duration {
 // or less is hidden beside a readable longer window of its bucket (for
 // Antigravity, its model family).
 // Claude session-reported readings and readings older than UsageStale are '~'.
-// Antigravity is a session estimate and has no staleness mark: a window that
-// cannot be read is "—" in place of the percentage.
+// Antigravity has no staleness mark: a window that cannot be read is "—" in
+// place of the percentage.
 // Expired data never implies an unused allowance.
 func UsageStatus(readings map[Kind]Usage, now time.Time) string {
 	var parts []string

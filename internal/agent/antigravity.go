@@ -414,7 +414,7 @@ func (input antigravityReport) mergeQuota(cached Usage, sameAccount bool, local 
 			continue
 		}
 		delete(local.Disabled, key)
-		used := math.Round((1-*q.Remaining)*1e6) / 1e4
+		used := antigravitySpent(*q.Remaining)
 		if old != nil && old.Reset == reset && *old.Used > used {
 			continue
 		}
@@ -430,6 +430,11 @@ func (input antigravityReport) mergeQuota(cached Usage, sameAccount bool, local 
 		u.Buckets = append(u.Buckets, buckets[key])
 	}
 	return u
+}
+
+// antigravitySpent is the percentage spent, to four decimal places.
+func antigravitySpent(remaining float64) float64 {
+	return math.Round((1-remaining)*1e6) / 1e4
 }
 
 func (input antigravityReport) status() string {
