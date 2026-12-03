@@ -196,8 +196,8 @@ func (m Model) renderRow(r row, selected bool) string {
 	return line
 }
 
-// spaceCounts renders a workspace's PR (open/draft/merged/closed) and worktree
-// counts as coloured "N<octicon>" badges, zeros omitted.
+// spaceCounts renders a workspace's PR (open/queued/draft/merged/closed) and
+// worktree counts as coloured "N<octicon>" badges, zeros omitted.
 func (m Model) spaceCounts(w *core.Workspace) string {
 	parts := prBadges(w.PRs)
 	if b := countBadge(m.wtCount[w.Slug], iconWorktree, cWorktree); b != "" {
@@ -206,14 +206,15 @@ func (m Model) spaceCounts(w *core.Workspace) string {
 	return strings.Join(parts, " ")
 }
 
-// prBadges renders PRs' open/draft/merged/closed counts as coloured
+// prBadges renders PRs' open/queued/draft/merged/closed counts as coloured
 // "N<octicon>" badges, zeros omitted — a space's row and a repo's header in the
 // PR view count the same way.
 func prBadges(prs []core.PR) []string {
-	open, draft, merged, closed := prCounts(prs)
+	open, queued, draft, merged, closed := prCounts(prs)
 	var parts []string
 	for _, b := range []string{
 		countBadge(open, iconPROpen, cOpen),
+		countBadge(queued, iconPRQueued, cPending),
 		countBadge(draft, iconPRDraft, cDraft),
 		countBadge(merged, iconPRMerged, cMerged),
 		countBadge(closed, iconPRClosed, cClosed),
@@ -225,9 +226,14 @@ func prBadges(prs []core.PR) []string {
 	return parts
 }
 
-// prCounts tallies PRs by state.
-func prCounts(prs []core.PR) (open, draft, merged, closed int) {
+// prCounts tallies PRs by state, counting a merge-queued PR as queued, the way
+// prGlyph draws it.
+func prCounts(prs []core.PR) (open, queued, draft, merged, closed int) {
 	for _, pr := range prs {
+		if pr.Queued {
+			queued++
+			continue
+		}
 		switch pr.State {
 		case core.PROpen:
 			open++

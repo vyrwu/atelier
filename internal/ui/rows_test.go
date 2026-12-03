@@ -134,12 +134,23 @@ func TestSpaceCounts(t *testing.T) {
 }
 
 func TestPRCounts(t *testing.T) {
-	open, draft, merged, closed := prCounts([]core.PR{
-		{State: core.PROpen}, {State: core.PRDraft}, {State: core.PRDraft},
-		{State: core.PRMerged}, {State: core.PRClosed},
+	open, queued, draft, merged, closed := prCounts([]core.PR{
+		{State: core.PROpen}, {State: core.PROpen, Queued: true}, {State: core.PRDraft},
+		{State: core.PRDraft}, {State: core.PRMerged}, {State: core.PRClosed},
 	})
-	if open != 1 || draft != 2 || merged != 1 || closed != 1 {
-		t.Errorf("prCounts = %d/%d/%d/%d, want 1/2/1/1", open, draft, merged, closed)
+	if open != 1 || queued != 1 || draft != 2 || merged != 1 || closed != 1 {
+		t.Errorf("prCounts = %d/%d/%d/%d/%d, want 1/1/2/1/1", open, queued, draft, merged, closed)
+	}
+}
+
+// A queued PR counts under the merge-queue badge, as its row shows, not as open.
+func TestSpaceCountsQueued(t *testing.T) {
+	m := Model{}
+	got := m.spaceCounts(&core.Workspace{Slug: "s", PRs: []core.PR{
+		{State: core.PROpen, Queued: true},
+	}})
+	if !strings.Contains(got, "1"+iconPRQueued) || strings.Contains(got, iconPROpen) {
+		t.Errorf("spaceCounts = %q, want 1 queued and no open", got)
 	}
 }
 
