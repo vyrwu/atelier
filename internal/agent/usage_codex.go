@@ -17,6 +17,11 @@ import (
 // (Antigravity: per UsageStale), however many turns end or status lines ask. Native metadata commands never
 // spend model tokens; unsupported readings remain unknown.
 func RefreshUsage(k Kind) error {
+	// A signed-out agy waits on a sign-in URL: ask only for an account one of
+	// its sessions has reported.
+	if state := LoadUsage(k).Antigravity; k == Antigravity && (state == nil || state.Account == "") {
+		return nil
+	}
 	path := usagePath(k)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

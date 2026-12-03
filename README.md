@@ -274,8 +274,9 @@ tmux -L atelier               atelier's own server; your tmux is untouched
   reports more than one; a window of unknown length keeps its native name.
   At 90% spent, it also shows the time until reset. Readings come from a
   running `agy` session, and switch when it reports a different account, or
-  from `agy`'s own `/usage` once they are 15 minutes old, so a window that
-  resets between sessions is read again. They are not marked `~`. A window
+  from `agy`'s own `/usage` once they are 15 minutes old and a session has
+  reported a signed-in account, so a window that resets between sessions is
+  read again. They are not marked `~`. A window
   that cannot be read, including an unknown or expired one, shows `—`
   instead of a percentage.
   Token counts are never treated as subscription quotas.

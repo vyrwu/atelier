@@ -129,3 +129,24 @@ func TestAntigravityNativeReadingJoinsCaptures(t *testing.T) {
 		t.Errorf("after a native reading, capture = %+v", got.Buckets)
 	}
 }
+
+// A signed-out agy waits on a sign-in URL, so only an account a session has
+// reported is asked for; with agy off PATH, an attempt is an error.
+func TestAntigravityRefreshWaitsForASignedInSession(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("PATH", "")
+	for _, state := range []*antigravityQuotaCache{nil, {}} {
+		if err := saveUsage(Antigravity, Usage{Antigravity: state}); err != nil {
+			t.Fatal(err)
+		}
+		if err := RefreshUsage(Antigravity); err != nil {
+			t.Fatalf("fetched without a signed-in session (%+v): %v", state, err)
+		}
+	}
+	if err := saveUsage(Antigravity, Usage{Antigravity: &antigravityQuotaCache{Account: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshUsage(Antigravity); err == nil {
+		t.Fatal("a signed-in account was not fetched")
+	}
+}
