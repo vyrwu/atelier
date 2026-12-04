@@ -140,10 +140,13 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   a status-line spinner (`@atelier_spin`) that resolves into a check-mark.
 - PR view: `↵` opens the diff as a window, `M-e` its checks, `M-b` the
   browser, `M-o` reopens or marks a draft ready, `M-c` closes (nothing converts
-  back to draft), `M-y` copies a Markdown link, `M-A` switches between only
-  open and draft PRs (the default) and all (Shift, as `M-a` is the agent),
-  lit in the title line's `all │ active` switch — saved per space
-  (`Workspace.PRsAll`, in state; zero value = active).
+  back to draft), `M-m` merges (or enters the base branch's merge queue), `M-M`
+  force-merges with `--admin` (bypassing branch rules, required checks, and any
+  merge queue) — both behind a confirm where `Tab` cycles the repo's allowed
+  merge methods (`squash → merge → rebase`), `M-y` copies a Markdown link, `M-A`
+  switches between only open and draft PRs (the default) and all (Shift, as
+  `M-a` is the agent), lit in the title line's `all │ active` switch — saved
+  per space (`Workspace.PRsAll`, in state; zero value = active).
   The diff is local `git diff <base>...HEAD` in the worktree on the PR's
   head branch in the PR's repo, after fetching the base (instant, offline, no
   size limit — GitHub's diff endpoint refuses past 20k lines); with no such
@@ -170,7 +173,7 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   5): one GraphQL query (worktree branches + registered PRs by number) for every
   due space — the focused one after 5s, the rest after a minute — stamped in
   `PRsRefreshed`. Sweeps take turns under `core.LockPRs`, reading state under
-  it, and an `M-o`/`M-c` result is saved under it too, so an older answer never
+  it, and an `M-o`/`M-c`/`M-m`/`M-M` result is saved under it too, so an older answer never
   lands over a newer one. Merged PRs are never re-fetched: a branch whose
   cached PRs have all merged is settled and asked only for open PRs. The
   status jobs pin the state, config, cache, and root paths. The overlay never
@@ -179,7 +182,7 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
 - Repo headers count the section's PRs by state with the Spaces badges
   (`prBadges`): the PRs the filter matches, including those the active view
   hides. A PR whose state changes under the cursor — on a cache re-read, or by
-  `M-o`/`M-c` — keeps the cursor as it re-sorts, and stays listed (`prKept`)
+  `M-o`/`M-c`/`M-m`/`M-M` — keeps the cursor as it re-sorts, and stays listed (`prKept`)
   even if the active view would hide it, until the cursor leaves it, the filter
   text changes, or `M-A`/`M-p` rebuild the list — so a state change never
   slides a neighbour under `M-c`. A PR that leaves the cache, or stops

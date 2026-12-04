@@ -41,6 +41,15 @@ const (
 	ReviewNone     Review = "none"
 )
 
+// MergeMethod is a GitHub pull-request merge strategy.
+type MergeMethod string
+
+const (
+	MergeSquash MergeMethod = "squash"
+	MergeCommit MergeMethod = "merge"
+	MergeRebase MergeMethod = "rebase"
+)
+
 // PR is a GitHub pull request associated with a workspace by head branch.
 // It is a cache: ground truth is GitHub (NFR-R2).
 type PR struct {
@@ -59,10 +68,15 @@ type PR struct {
 	CI      CIState `json:"ci"`
 	Review  Review  `json:"review"`
 	// Queued marks a PR waiting in its base branch's merge queue.
-	Queued     bool      `json:"queued,omitempty"`
-	Comments   int       `json:"comments,omitempty"`
-	CreatedAt  time.Time `json:"created_at,omitempty"`
-	Registered bool      `json:"registered,omitempty"`
+	Queued bool `json:"queued,omitempty"`
+	// MergeQueue marks a PR whose base branch has a merge queue enabled.
+	MergeQueue bool `json:"merge_queue,omitempty"`
+	// MergeMethods lists the merge strategies allowed by the PR's repository
+	// (ordered squash, merge, rebase). Empty when unknown.
+	MergeMethods []MergeMethod `json:"merge_methods,omitempty"`
+	Comments     int           `json:"comments,omitempty"`
+	CreatedAt    time.Time     `json:"created_at,omitempty"`
+	Registered   bool          `json:"registered,omitempty"`
 }
 
 // Workspace is one task: a directory, a title, a tmux session, and an agent.

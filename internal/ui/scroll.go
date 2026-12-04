@@ -24,17 +24,25 @@ func (m Model) listHeight() int {
 	}
 	// The header lines, and the empty line the list's last newline leaves.
 	h := inner - listChrome - 1
-	// A note or an error under the list is a blank line and then itself.
+	// A note or an error under the list is a blank line and then itself (wrapped
+	// to the content width, so a long GitHub error never pushes the frame tall).
 	if m.err != "" {
-		h -= 2
+		h -= 1 + wrappedLines(m.err, m.w-4)
 	}
 	if m.note != "" && m.screen == scrPRs {
-		h -= 2
+		h -= 1 + wrappedLines("✓ "+m.note, m.w-4)
 	}
 	if h < 1 {
 		return 1
 	}
 	return h
+}
+
+func wrappedLines(s string, width int) int {
+	if width <= 0 {
+		return 1
+	}
+	return lipgloss.Height(lipgloss.NewStyle().Width(width).Render(s))
 }
 
 // window returns the slice of lines to draw so that the selected line stays

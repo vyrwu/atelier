@@ -95,6 +95,7 @@ type Model struct {
 	confirm      string          // the confirmation prompt
 	confirmSwap  bool            // the confirm is for a swap of focusWS, not a delete
 	swapTo       agent.Kind      // the agent the swap hands focusWS to (Tab cycles)
+	confirmMerge *mergeConfirm   // set transiently when confirming a PR merge (M-m / M-M)
 	prPending    map[string]bool // PRs (repo#num) with a state change in flight
 	prKept       string          // the cursor's PR (repo#num), listed even if the active view would hide it
 
@@ -422,7 +423,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					continue
 				}
 				for j := range m.all[i].PRs {
-					if m.all[i].PRs[j].Repo == msg.pr.Repo && m.all[i].PRs[j].Number == msg.pr.Number {
+					if strings.EqualFold(m.all[i].PRs[j].Repo, msg.pr.Repo) && m.all[i].PRs[j].Number == msg.pr.Number {
 						m.all[i].PRs[j] = msg.pr
 					}
 				}
@@ -515,6 +516,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// text field would type "A".
 			return m, nil
 		}
+		if (msg.String() == "alt+m" || msg.String() == "alt+M") && m.screen != scrPRs {
+			// M-m / M-M merge a PR; anywhere else a text field would type "m"/"M".
+			return m, nil
+		}
 		switch m.screen {
 		case scrActive:
 			return m.updateActive(msg)
@@ -545,6 +550,11 @@ func (m Model) View() string {
 		}
 		inner := lipgloss.Place(m.w-4, m.h-2, lipgloss.Center, lipgloss.Center,
 			m.swapDialog(min(m.w-4, swapDialogW), min(m.h-2, swapDialogH)))
+		return frameStyle.Width(m.w - 2).Height(m.h - 2).Render(inner)
+	}
+	if m.screen == scrConfirm && m.confirmMerge != nil {
+		inner := lipgloss.Place(m.w-4, m.h-2, lipgloss.Center, lipgloss.Center,
+			m.mergeDialog(min(m.w-4, mergeDialogW), min(m.h-2, mergeDialogH)))
 		return frameStyle.Width(m.w - 2).Height(m.h - 2).Render(inner)
 	}
 	var body string
@@ -591,7 +601,7 @@ func (m Model) screenFooter() string {
 	case scrNew:
 		return hintStyle.Render("↵ start (background)  ·  ⌥↵ start & open  ·  tab switch agent  ·  ^j newline  ·  esc close")
 	case scrPRs:
-		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-y copy", "M-A all/active")
+		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-m merge", "M-M force", "M-y copy", "M-A all/active")
 	case scrWorktrees:
 		return m.footer("shell")
 	case scrConfirm:

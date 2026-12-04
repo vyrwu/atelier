@@ -2,6 +2,7 @@ package forge
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -123,6 +124,10 @@ func TestBuildQuery(t *testing.T) {
 		"statusCheckRollup { state }", // the aggregate, not every check run
 		"comments { totalCount }",     // a count, not the bodies
 		"isInMergeQueue",
+		"isMergeQueueEnabled",
+		"squashMergeAllowed",
+		"mergeCommitAllowed",
+		"rebaseMergeAllowed",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query missing %q:\n%s", want, q)
@@ -312,9 +317,7 @@ func TestMergeKeepsAFailedReposPRs(t *testing.T) {
 	data := map[string]*aliasNode{
 		"b0": {PullRequests: &struct {
 			Nodes []prNode `json:"nodes"`
-		}{Nodes: []prNode{{Number: 1, Title: "new title", Repository: struct {
-			NameWithOwner string `json:"nameWithOwner"`
-		}{"o/reachable"}}}}},
+		}{Nodes: []prNode{{Number: 1, Title: "new title", Repository: prRepo{NameWithOwner: "o/reachable"}}}}},
 		"b1": nil, // this lookup failed
 		"b2": {PullRequests: &struct {
 			Nodes []prNode `json:"nodes"`
@@ -505,5 +508,96 @@ func TestKeepRegisteredCarriesARegistrationMadeMeanwhile(t *testing.T) {
 	)
 	if len(got) != 1 || !got[0].Registered || got[0].Title != "fresh" {
 		t.Errorf("got %+v, want the sweep's #5, registered", got)
+	}
+}
+
+func TestPRNodeMergeCapabilities(t *testing.T) {
+	body := `{
+	  "number": 7, "state": "OPEN", "isMergeQueueEnabled": true,
+	  "repository": {
+	    "nameWithOwner": "o/r",
+	    "mergeCommitAllowed": true,
+	    "squashMergeAllowed": false,
+	    "rebaseMergeAllowed": true
+	  }
+	}`
+	var n prNode
+	if err := json.Unmarshal([]byte(body), &n); err != nil {
+		t.Fatal(err)
+	}
+	pr := n.toPR("")
+	if !pr.MergeQueue {
+		t.Error("MergeQueue = false, want true")
+	}
+	want := []core.MergeMethod{core.MergeCommit, core.MergeRebase}
+	if !reflect.DeepEqual(pr.MergeMethods, want) {
+		t.Errorf("MergeMethods = %v, want %v", pr.MergeMethods, want)
+	}
+	if got := allowedMergeMethods(true, true, true); !reflect.DeepEqual(got, []core.MergeMethod{core.MergeSquash, core.MergeCommit, core.MergeRebase}) {
+		t.Errorf("default order = %v, want squash → merge → rebase", got)
+	}
+}
+
+func TestMergeArgs(t *testing.T) {
+	cases := []struct {
+		name     string
+		method   core.MergeMethod
+		force    bool
+		useQueue bool
+		want     []string
+	}{
+		{"squash", core.MergeSquash, false, false, []string{"--squash"}},
+		{"merge", core.MergeCommit, false, false, []string{"--merge"}},
+		{"rebase", core.MergeRebase, false, false, []string{"--rebase"}},
+		{"empty defaults to squash", "", false, false, []string{"--squash"}},
+		{"merge queue omits method", core.MergeSquash, false, true, nil},
+		{"force squash", core.MergeSquash, true, false, []string{"--squash", "--admin"}},
+		{"force merge", core.MergeCommit, true, false, []string{"--merge", "--admin"}},
+		{"force rebase", core.MergeRebase, true, false, []string{"--rebase", "--admin"}},
+		{"force bypasses merge queue with method", core.MergeCommit, true, true, []string{"--merge", "--admin"}},
+	}
+	for _, c := range cases {
+		if got := mergeArgs(c.method, c.force, c.useQueue); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: mergeArgs(%q, %v, %v) = %v, want %v", c.name, c.method, c.force, c.useQueue, got, c.want)
+		}
+	}
+}
+
+func TestGHErrorLine(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		err  error
+		want string
+	}{
+		{
+			"drops CLI hint lines",
+			"X Pull request o/r#1 is not mergeable: review required\nTo have the pull request merged after all requirements are met, add `--auto`.\n",
+			errors.New("exit status 1"),
+			"X Pull request o/r#1 is not mergeable: review required",
+		},
+		{
+			"skips leading notice for real error",
+			"! The merge strategy for main is set by the merge queue\nX Pull request o/r#1 is not mergeable\n",
+			errors.New("exit status 1"),
+			"X Pull request o/r#1 is not mergeable",
+		},
+		{
+			"warning only falls back to first line",
+			"! Only a warning\n",
+			errors.New("exit status 1"),
+			"! Only a warning",
+		},
+		{
+			"empty output falls back to err",
+			"  \n",
+			errors.New("context deadline exceeded"),
+			"context deadline exceeded",
+		},
+	}
+	for _, c := range cases {
+		if got := ghErrorLine(c.out, c.err); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }
