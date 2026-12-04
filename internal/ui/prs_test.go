@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -605,5 +606,175 @@ func TestKeptPRGoneFromTheCacheIsLetGo(t *testing.T) {
 	next, _ = m.Update(cacheTickMsg{})
 	if m = next.(Model); m.lists(prKey("wawafertility/infrastructure", 2)) {
 		t.Errorf("merged #2 back in the cache is listed away from the cursor (on %q): %v", m.selectedPR(), listed(m))
+	}
+}
+
+var (
+	keyMerge      = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}, Alt: true}
+	keyForceMerge = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}, Alt: true}
+)
+
+// M-m and M-M refuse PRs that cannot be merged in their current state, with a
+// one-line hint; M-M still opens on an already-queued PR to bypass the queue.
+func TestMergeKeyGuards(t *testing.T) {
+	cases := []struct {
+		name  string
+		pr    core.PR
+		key   tea.KeyMsg
+		error string
+	}{
+		{"merged", prState(1, core.PRMerged, 10), keyMerge, "already merged"},
+		{"closed", prState(2, core.PRClosed, 10), keyMerge, "closed"},
+		{"draft", prState(3, core.PRDraft, 10), keyMerge, "draft"},
+		{"force draft", prState(4, core.PRDraft, 10), keyForceMerge, "draft"},
+		{"already queued normal", func() core.PR { p := prState(5, core.PROpen, 10); p.Queued = true; return p }(), keyMerge, "M-M"},
+	}
+	for _, c := range cases {
+		m := prsModel(t, c.pr)
+		m.all[0].PRsAll = true
+		next, cmd := m.updatePRs(c.key)
+		got := next.(Model)
+		if cmd != nil || got.screen != scrPRs || got.confirmMerge != nil || !strings.Contains(got.err, c.error) {
+			t.Errorf("%s: screen=%v confirm=%v err=%q, want scrPRs with %q", c.name, got.screen, got.confirmMerge != nil, got.err, c.error)
+		}
+	}
+
+	// M-M on an already-queued PR opens force-merge confirm to bypass the queue.
+	queued := prState(6, core.PROpen, 10)
+	queued.Queued = true
+	queued.MergeQueue = true
+	queued.MergeMethods = []core.MergeMethod{core.MergeCommit, core.MergeRebase}
+	m := prsModel(t, queued)
+	next, _ := m.updatePRs(keyForceMerge)
+	got := next.(Model)
+	if got.screen != scrConfirm || got.confirmMerge == nil || !got.confirmMerge.force || got.confirmMerge.method() != core.MergeCommit {
+		t.Errorf("M-M on queued PR: screen=%v confirm=%+v, want force merge with merge commit", got.screen, got.confirmMerge)
+	}
+
+	// An in-flight mutation ignores merge keys until it settles.
+	open := prState(7, core.PROpen, 10)
+	m = prsModel(t, open)
+	m.prPending[prKey(open.Repo, open.Number)] = true
+	next, _ = m.updatePRs(keyMerge)
+	if got := next.(Model); got.screen != scrPRs || got.confirmMerge != nil {
+		t.Errorf("in-flight PR opened confirm: screen=%v confirm=%+v", got.screen, got.confirmMerge)
+	}
+}
+
+// M-m / M-M confirm before merging, cycle allowed methods with Tab, cancel back
+// to PRs cleanly, and on confirm keep the row pending until GitHub answers.
+func TestMergeConfirmFlow(t *testing.T) {
+	p1 := prState(1, core.PROpen, 10)
+	p1.MergeMethods = []core.MergeMethod{core.MergeSquash, core.MergeRebase}
+	p2 := prState(2, core.PROpen, 20)
+	m := prsModel(t, p1, p2)
+
+	// Open confirm with M-m; Tab cycles only the repo's allowed methods.
+	next, _ := m.Update(keyMerge)
+	m = next.(Model)
+	if m.screen != scrConfirm || m.confirmMerge == nil || m.confirmMerge.force || m.confirmMerge.method() != core.MergeSquash {
+		t.Fatalf("after M-m: screen=%v confirm=%+v", m.screen, m.confirmMerge)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if m.confirmMerge.method() != core.MergeRebase {
+		t.Fatalf("after Tab: method=%q, want rebase", m.confirmMerge.method())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if m.confirmMerge.method() != core.MergeSquash {
+		t.Fatalf("after 2nd Tab: method=%q, want wrap back to squash", m.confirmMerge.method())
+	}
+
+	// Cancel with n returns to scrPRs without firing a command.
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = next.(Model)
+	if m.screen != scrPRs || m.confirmMerge != nil || cmd != nil {
+		t.Fatalf("after cancel: screen=%v confirm=%+v cmd=%v", m.screen, m.confirmMerge, cmd != nil)
+	}
+
+	// Open again and confirm with y: stays PROpen in flight (marked pending and
+	// kept), then turns PRMerged when prMutatedMsg lands — still under the cursor
+	// in active view until the cursor moves off it.
+	next, _ = m.Update(keyMerge)
+	next, cmd = next.(Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = next.(Model)
+	k := prKey(p1.Repo, p1.Number)
+	if m.screen != scrPRs || m.confirmMerge != nil || cmd == nil || !m.prPending[k] || m.prKept != k {
+		t.Fatalf("after confirm: screen=%v confirm=%v cmd=%v pending=%v kept=%q", m.screen, m.confirmMerge != nil, cmd != nil, m.prPending[k], m.prKept)
+	}
+	if m.all[0].PRs[0].State != core.PROpen {
+		t.Errorf("state flipped before GitHub answered: %q", m.all[0].PRs[0].State)
+	}
+
+	merged := p1
+	merged.State = core.PRMerged
+	next, _ = m.Update(prMutatedMsg{slug: "s", repo: p1.Repo, number: p1.Number, pr: merged})
+	m = next.(Model)
+	if m.prPending[k] || m.selectedPR() != k || m.flatPRs()[m.prSel].State != core.PRMerged || !reflect.DeepEqual(listed(m), []int{2, 1}) {
+		t.Errorf("after merge landed: pending=%v selected=%q state=%q listed=%v", m.prPending[k], m.selectedPR(), m.flatPRs()[m.prSel].State, listed(m))
+	}
+
+	// Moving off drops the merged row from active view.
+	next, _ = m.updatePRs(tea.KeyMsg{Type: tea.KeyUp})
+	m = next.(Model)
+	if got := listed(m); !reflect.DeepEqual(got, []int{2}) {
+		t.Errorf("after moving off merged #1: listed=%v, want [2]", got)
+	}
+
+	// A rejected merge clears pending, surfaces the error, and leaves the PR open.
+	next, _ = m.Update(keyMerge)
+	next, _ = next.(Model).Update(tea.KeyMsg{Type: tea.KeyEnter})
+	k2 := prKey(p2.Repo, p2.Number)
+	next, _ = next.(Model).Update(prMutatedMsg{slug: "s", repo: p2.Repo, number: p2.Number, err: errors.New("gh pr merge: review required")})
+	m = next.(Model)
+	if m.prPending[k2] || !strings.Contains(m.err, "review required") || m.flatPRs()[m.prSel].State != core.PROpen {
+		t.Errorf("after failed merge: pending=%v err=%q state=%q", m.prPending[k2], m.err, m.flatPRs()[m.prSel].State)
+	}
+}
+
+// Normal merge on a merge-queue branch uses the queue (no strategy cycling),
+// while M-M bypasses it and offers the allowed strategies.
+func TestMergeConfirmMergeQueue(t *testing.T) {
+	p := prState(1, core.PROpen, 10)
+	p.MergeQueue = true
+	m := prsModel(t, p)
+
+	next, _ := m.Update(keyMerge)
+	got := next.(Model)
+	if got.confirmMerge == nil || got.confirmMerge.method() != "" || len(got.confirmMerge.methods) != 0 {
+		t.Fatalf("M-m on merge-queue PR: confirm=%+v, want no strategy list", got.confirmMerge)
+	}
+	if v := ansiRe.ReplaceAllString(got.View(), ""); !strings.Contains(v, "Queue #1?") || !strings.Contains(v, "merge queue") {
+		t.Errorf("queue dialog missing queue label:\n%s", v)
+	}
+
+	// M-M on the same PR bypasses the queue and falls back to default methods
+	// when the repo's allowed list wasn't cached yet.
+	next, _ = m.Update(keyForceMerge)
+	got = next.(Model)
+	if got.confirmMerge == nil || !got.confirmMerge.force || !reflect.DeepEqual(got.confirmMerge.methods, defaultMergeMethods) {
+		t.Fatalf("M-M on merge-queue PR: confirm=%+v, want force with default methods", got.confirmMerge)
+	}
+	if v := ansiRe.ReplaceAllString(got.View(), ""); !strings.Contains(v, "Force merge #1?") || !strings.Contains(v, "Bypasses merge queue") {
+		t.Errorf("force-merge queue dialog missing warning:\n%s", v)
+	}
+}
+
+// Off the PR view, M-m and M-M are swallowed so text fields don't type m/M.
+func TestMergeKeysSwallowedOffPRView(t *testing.T) {
+	m := prsModel(t, prState(1, core.PROpen, 10))
+	m.filter.Focus()
+	m.intent = textarea.New()
+	m.intent.Focus()
+	for _, scr := range []screen{scrActive, scrTrash, scrWorktrees, scrNew} {
+		for _, k := range []tea.KeyMsg{keyMerge, keyForceMerge} {
+			m.screen = scr
+			next, _ := m.Update(k)
+			got := next.(Model)
+			if got.filter.Value() != "" || got.intent.Value() != "" || got.confirmMerge != nil {
+				t.Errorf("screen %d key %q: filter=%q intent=%q confirm=%v", scr, k.String(), got.filter.Value(), got.intent.Value(), got.confirmMerge != nil)
+			}
+		}
 	}
 }

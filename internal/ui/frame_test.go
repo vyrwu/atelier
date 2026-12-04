@@ -38,7 +38,7 @@ func TestFrameFitsThePopup(t *testing.T) {
 				case "note":
 					m.note = "copied link · a pull request"
 				case "err":
-					m.err = "something went wrong"
+					m.err = "gh pr merge: X Pull request owner/repo#1 is not mergeable: the base branch policy prohibits the merge because required status checks have not passed"
 				}
 				m.rebuild()
 				if got := lipgloss.Height(m.View()); got > m.h {
@@ -65,6 +65,31 @@ func TestSwapFrameFitsPopup(t *testing.T) {
 						t.Errorf("%s → %s (%s) at %dx%d: frame doesn't fit", from, to, status, m.w, m.h)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestMergeFrameFitsPopup(t *testing.T) {
+	longTitle := "a pull request title long enough to exceed the confirmation dialog width by quite a margin"
+	variants := []struct {
+		name  string
+		pr    core.PR
+		force bool
+	}{
+		{"single method", core.PR{Repo: "o/r", Number: 12, Title: longTitle, Base: "main", State: core.PROpen, MergeMethods: []core.MergeMethod{core.MergeSquash}}, false},
+		{"multi method", core.PR{Repo: "o/r", Number: 12, Title: longTitle, Base: "release/very-long-branch-name", State: core.PROpen, MergeMethods: defaultMergeMethods}, false},
+		{"merge queue", core.PR{Repo: "o/r", Number: 12, Title: longTitle, Base: "main", State: core.PROpen, MergeQueue: true}, false},
+		{"force merge", core.PR{Repo: "o/r", Number: 12, Title: longTitle, Base: "main", State: core.PROpen, MergeMethods: defaultMergeMethods}, true},
+		{"force merge queue", core.PR{Repo: "o/r", Number: 12, Title: longTitle, Base: "main", State: core.PROpen, MergeQueue: true, MergeMethods: defaultMergeMethods}, true},
+	}
+	for _, size := range [][2]int{{80, 24}, {120, 40}, {60, 16}, {200, 50}} {
+		for _, v := range variants {
+			m := Model{w: size[0], h: size[1], screen: scrPRs, prPending: map[string]bool{}}
+			next, _ := m.askMerge(v.pr, v.force)
+			view := next.(Model).View()
+			if lipgloss.Height(view) > m.h || visibleWidth(strings.Split(view, "\n")[0]) > m.w {
+				t.Errorf("%s at %dx%d: frame doesn't fit (h=%d w=%d)", v.name, m.w, m.h, lipgloss.Height(view), visibleWidth(strings.Split(view, "\n")[0]))
 			}
 		}
 	}

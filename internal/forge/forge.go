@@ -28,6 +28,13 @@ import (
 	"github.com/vyrwu/atelier/internal/git"
 )
 
+type prRepo struct {
+	NameWithOwner      string `json:"nameWithOwner"`
+	MergeCommitAllowed bool   `json:"mergeCommitAllowed"`
+	SquashMergeAllowed bool   `json:"squashMergeAllowed"`
+	RebaseMergeAllowed bool   `json:"rebaseMergeAllowed"`
+}
+
 // prNode is one PullRequest as the GraphQL query asks for it: the row's fields
 // and nothing else. The CI signal is the *rollup* state — one aggregate enum
 // GitHub computes — rather than every individual check run, and comments come
@@ -43,14 +50,13 @@ type prNode struct {
 	HeadRefOid  string `json:"headRefOid"`
 	// IsCrossRepository marks a PR whose head is in a fork: same branch name,
 	// someone else's branch.
-	IsCrossRepository bool      `json:"isCrossRepository"`
-	CreatedAt         time.Time `json:"createdAt"`
-	Repository        struct {
-		NameWithOwner string `json:"nameWithOwner"`
-	} `json:"repository"`
-	ReviewDecision string `json:"reviewDecision"`
-	IsInMergeQueue bool   `json:"isInMergeQueue"`
-	Comments       struct {
+	IsCrossRepository   bool      `json:"isCrossRepository"`
+	CreatedAt           time.Time `json:"createdAt"`
+	Repository          prRepo    `json:"repository"`
+	ReviewDecision      string    `json:"reviewDecision"`
+	IsInMergeQueue      bool      `json:"isInMergeQueue"`
+	IsMergeQueueEnabled bool      `json:"isMergeQueueEnabled"`
+	Comments            struct {
 		TotalCount int `json:"totalCount"`
 	} `json:"comments"`
 	Commits struct {
@@ -67,8 +73,8 @@ type prNode struct {
 // prFields is the field selection shared by every alias in the query.
 const prFields = `fragment pr on PullRequest {
   number title url state isDraft createdAt headRefName baseRefName headRefOid isCrossRepository
-  repository { nameWithOwner }
-  reviewDecision isInMergeQueue
+  repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }
+  reviewDecision isInMergeQueue isMergeQueueEnabled
   comments { totalCount }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`
@@ -444,20 +450,38 @@ func (n prNode) toPR(repoHint string) core.PR {
 		repo = repoFromURL(n.URL)
 	}
 	return core.PR{
-		Repo:      repo,
-		Number:    n.Number,
-		Title:     n.Title,
-		URL:       n.URL,
-		Head:      n.HeadRefName,
-		Base:      n.BaseRefName,
-		HeadOID:   n.HeadRefOid,
-		State:     classify(n.State, n.IsDraft),
-		CI:        classifyRollup(n.rollupState()),
-		Review:    classifyReview(n.ReviewDecision),
-		Queued:    n.IsInMergeQueue,
-		Comments:  n.Comments.TotalCount,
-		CreatedAt: n.CreatedAt,
+		Repo:         repo,
+		Number:       n.Number,
+		Title:        n.Title,
+		URL:          n.URL,
+		Head:         n.HeadRefName,
+		Base:         n.BaseRefName,
+		HeadOID:      n.HeadRefOid,
+		State:        classify(n.State, n.IsDraft),
+		CI:           classifyRollup(n.rollupState()),
+		Review:       classifyReview(n.ReviewDecision),
+		Queued:       n.IsInMergeQueue,
+		MergeQueue:   n.IsMergeQueueEnabled,
+		MergeMethods: allowedMergeMethods(n.Repository.SquashMergeAllowed, n.Repository.MergeCommitAllowed, n.Repository.RebaseMergeAllowed),
+		Comments:     n.Comments.TotalCount,
+		CreatedAt:    n.CreatedAt,
 	}
+}
+
+// allowedMergeMethods orders a repository's enabled merge strategies by
+// default preference: squash, merge commit, rebase.
+func allowedMergeMethods(squash, mergeCommit, rebase bool) []core.MergeMethod {
+	var out []core.MergeMethod
+	if squash {
+		out = append(out, core.MergeSquash)
+	}
+	if mergeCommit {
+		out = append(out, core.MergeCommit)
+	}
+	if rebase {
+		out = append(out, core.MergeRebase)
+	}
+	return out
 }
 
 // rollupState is the head commit's aggregate check state, or "" when the commit
@@ -598,6 +622,44 @@ func prState(repo string, number int) (core.PRState, error) {
 	return classify(r.State, r.IsDraft), nil
 }
 
+// mergeArgs builds the flags for `gh pr merge`. With force, --admin bypasses
+// branch rules, required checks, and any merge queue, so a merge strategy is
+// always passed. Without force, a base branch with a merge queue governs the
+// strategy itself and takes no strategy flag.
+func mergeArgs(method core.MergeMethod, force, useQueue bool) []string {
+	var args []string
+	if force || !useQueue {
+		switch method {
+		case core.MergeCommit:
+			args = append(args, "--merge")
+		case core.MergeRebase:
+			args = append(args, "--rebase")
+		default:
+			args = append(args, "--squash")
+		}
+	}
+	if force {
+		args = append(args, "--admin")
+	}
+	return args
+}
+
+// MergePR merges (or enqueues) pr on GitHub and returns the freshly re-queried
+// PR so the caller can re-render it in place. With force, --admin bypasses
+// branch rules, required checks, and any merge queue. The prior Registered
+// flag is preserved.
+func MergePR(pr core.PR, method core.MergeMethod, force bool) (core.PR, error) {
+	if err := ghPR(pr.Repo, pr.Number, "merge", mergeArgs(method, force, pr.MergeQueue)...); err != nil {
+		return pr, err
+	}
+	fresh, err := viewPR(pr.Repo, pr.Number)
+	if err != nil {
+		return pr, err
+	}
+	fresh.Registered = pr.Registered
+	return fresh, nil
+}
+
 // ghPR runs `gh pr <verb> <number> --repo <owner/repo> [extra...]`. The --repo
 // flag makes it work without a checkout (registered PRs may have none).
 func ghPR(repo string, number int, verb string, extra ...string) error {
@@ -606,9 +668,35 @@ func ghPR(repo string, number int, verb string, extra ...string) error {
 	args := append([]string{"pr", verb, strconv.Itoa(number), "--repo", repo}, extra...)
 	// #nosec G204 G702 -- Runs a fixed browser opener or gh subcommand with separate arguments, without a shell.
 	if out, err := exec.CommandContext(ctx, "gh", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("gh pr %s: %s", verb, strings.TrimSpace(string(out)))
+		return fmt.Errorf("gh pr %s: %s", verb, ghErrorLine(string(out), err))
 	}
 	return nil
+}
+
+// ghErrorLine extracts a single informative line from gh's combined output so
+// overlay errors stay one-line (NFR-O1), skipping leading warning notices ("! ")
+// when an error line follows and dropping trailing CLI flag hints.
+func ghErrorLine(out string, err error) string {
+	var first string
+	for _, ln := range strings.Split(out, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if first == "" {
+			first = ln
+		}
+		if !strings.HasPrefix(ln, "! ") {
+			return ln
+		}
+	}
+	if first != "" {
+		return first
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // viewPR re-queries a single PR by number, through the same query as a refresh

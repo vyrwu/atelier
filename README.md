@@ -153,7 +153,7 @@ in others.
 |---|---|
 | Spaces | `Enter` open · `M-P` focus or unfocus · `M-x` swap agent · `M-d` retire to Trash |
 | Trash | `Enter` restore · `M-d` delete permanently |
-| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-y` copy link · `M-A` all, or active only |
+| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-m` merge · `M-M` force merge · `M-y` copy link · `M-A` all, or active only |
 | Worktrees | `Enter` shell in the worktree |
 | New | `Enter` start · `Alt-Enter` start and switch · `Tab` next agent · `Ctrl-j` newline |
 | Swap | `y` swap · `n` cancel · `Tab` next agent (choose the current one for a fresh conversation) |
@@ -163,7 +163,10 @@ state, as each row in Spaces does; a PR in a merge queue counts under the
 queue's amber icon. Only open and draft PRs are listed at first; `M-A`
 (Alt-Shift-a) shows the merged and closed ones too, and `M-A` again hides
 them. The `all │ active` switch in the title line shows which is on, and each
-space keeps its choice.
+space keeps its choice. `M-m` merges an open PR (or adds it to the base
+branch's merge queue), and `M-M` (Alt-Shift-m) force-merges it with `--admin`
+without waiting on branch rules, required checks, or the queue; both ask to
+confirm first, with `Tab` cycling the repository's allowed merge methods.
 
 In a PR's diff window, `M-e` opens its checks; in its checks window, `M-d` goes
 back to the diff.

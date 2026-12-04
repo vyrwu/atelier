@@ -15,7 +15,7 @@ import (
 	"github.com/vyrwu/atelier/internal/forge"
 )
 
-// prMutatedMsg carries the result of an M-o/M-c state change back into the
+// prMutatedMsg carries the result of an M-o/M-c/M-m/M-M action back into the
 // model so the row re-renders in place.
 type prMutatedMsg struct {
 	slug   string
@@ -77,6 +77,18 @@ func setPRStateCmd(slug string, pr core.PR, target core.PRState) tea.Cmd {
 	}
 }
 
+// mergePRCmd merges (or enqueues) a PR on GitHub, re-queries it, and saves it
+// to the cache.
+func mergePRCmd(slug string, pr core.PR, method core.MergeMethod, force bool) tea.Cmd {
+	return func() tea.Msg {
+		fresh, err := forge.MergePR(pr, method, force)
+		if err == nil {
+			err = savePR(slug, fresh)
+		}
+		return prMutatedMsg{slug: slug, repo: pr.Repo, number: pr.Number, pr: fresh, err: err}
+	}
+}
+
 // savePR writes one re-queried PR into a space's cache, under the sweep lock so
 // a sweep that read the PR before the change can't land after it.
 func savePR(slug string, pr core.PR) error {
@@ -88,7 +100,7 @@ func savePR(slug string, pr core.PR) error {
 	return core.Update(func(s *core.State) {
 		if w := s.Find(slug); w != nil {
 			for j := range w.PRs {
-				if w.PRs[j].Repo == pr.Repo && w.PRs[j].Number == pr.Number {
+				if strings.EqualFold(w.PRs[j].Repo, pr.Repo) && w.PRs[j].Number == pr.Number {
 					w.PRs[j] = pr
 				}
 			}
@@ -404,6 +416,16 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.mutatePR(pr, core.PRClosed)
 		}
 		return m, nil
+	case "alt+m":
+		if pr, ok := sel(); ok {
+			return m.askMerge(pr, false)
+		}
+		return m, nil
+	case "alt+M":
+		if pr, ok := sel(); ok {
+			return m.askMerge(pr, true)
+		}
+		return m, nil
 	case "alt+A":
 		// Saved on the space, so it lists the same way the next time it opens.
 		if m.curWS == nil {
@@ -459,6 +481,62 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 	})
 	m.prPending[prKey(pr.Repo, pr.Number)] = true
 	return m, setPRStateCmd(m.curWS.Slug, pr, target)
+}
+
+// defaultMergeMethods is offered when a PR's repository capabilities haven't
+// been polled yet (e.g. a legacy cache entry or newly registered PR).
+var defaultMergeMethods = []core.MergeMethod{core.MergeSquash, core.MergeCommit, core.MergeRebase}
+
+// askMerge validates whether pr can be merged (or force-merged) and opens the
+// confirmation dialog.
+func (m Model) askMerge(pr core.PR, force bool) (tea.Model, tea.Cmd) {
+	if m.prPending[prKey(pr.Repo, pr.Number)] {
+		return m, nil
+	}
+	switch pr.State {
+	case core.PRMerged:
+		m.err = fmt.Sprintf("#%d is already merged", pr.Number)
+		return m, nil
+	case core.PRClosed:
+		m.err = fmt.Sprintf("#%d is closed — press M-o to reopen first", pr.Number)
+		return m, nil
+	case core.PRDraft:
+		m.err = fmt.Sprintf("#%d is a draft — press M-o to mark ready first", pr.Number)
+		return m, nil
+	}
+	if !force && pr.Queued {
+		m.err = fmt.Sprintf("#%d is already in the merge queue — press M-M to force merge", pr.Number)
+		return m, nil
+	}
+	var methods []core.MergeMethod
+	if force || !pr.MergeQueue {
+		if len(pr.MergeMethods) > 0 {
+			methods = pr.MergeMethods
+		} else {
+			methods = defaultMergeMethods
+		}
+	}
+	m.err = ""
+	m.confirmMerge = &mergeConfirm{pr: pr, force: force, methods: methods}
+	m.returnScreen = scrPRs
+	m.screen = scrConfirm
+	return m, nil
+}
+
+// startMergePR marks pr in flight and fires the GitHub merge. Unlike M-o/M-c,
+// it waits for GitHub's answer before changing the row's state, since a merge
+// can be rejected (missing checks/review) or enter a merge queue.
+func (m Model) startMergePR(pr core.PR, method core.MergeMethod, force bool) (tea.Model, tea.Cmd) {
+	if m.curWS == nil {
+		return m, nil
+	}
+	k := prKey(pr.Repo, pr.Number)
+	m.err = ""
+	m.keepPRCursor(func() {
+		m.prKept = k
+	})
+	m.prPending[k] = true
+	return m, mergePRCmd(m.curWS.Slug, pr, method, force)
 }
 
 // keepPRCursor runs change and keeps the cursor on the PR it was on. If that PR
