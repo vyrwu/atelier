@@ -153,7 +153,7 @@ in others.
 |---|---|
 | Spaces | `Enter` open · `M-P` focus or unfocus · `M-x` swap agent · `M-d` retire to Trash |
 | Trash | `Enter` restore · `M-d` delete permanently |
-| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-m` merge · `M-M` force merge · `M-y` copy link · `M-A` all, or active only |
+| Pull requests | `Enter` diff · `M-e` checks · `M-b` browser · `M-o` reopen or ready · `M-c` close · `M-m` merge · `M-M` force merge · `M-r` rebase · `M-y` copy link · `M-A` all, or active only |
 | Worktrees | `Enter` shell in the worktree |
 | New | `Enter` start · `Alt-Enter` start and switch · `Tab` next agent · `Ctrl-j` newline |
 | Swap | `y` swap · `n` cancel · `Tab` next agent (choose the current one for a fresh conversation) |
@@ -167,6 +167,9 @@ space keeps its choice. `M-m` merges an open PR (or adds it to the base
 branch's merge queue), and `M-M` (Alt-Shift-m) force-merges it with `--admin`
 without waiting on branch rules, required checks, or the queue; both ask to
 confirm first, with `Tab` cycling the repository's allowed merge methods.
+The row shows the merged or queued icon as soon as you confirm. On open and
+draft PRs, a down arrow counts commits missing from the displayed base branch.
+`M-r` rebases the PR branch on GitHub onto that base, including for stacked PRs.
 
 In a PR's diff window, `M-e` opens its checks; in its checks window, `M-d` goes
 back to the diff.

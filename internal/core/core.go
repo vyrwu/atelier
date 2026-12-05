@@ -65,6 +65,7 @@ type PR struct {
 	// HeadOID is the commit the PR's head branch points at on GitHub — compared
 	// against a local worktree's HEAD to tell whether a local diff is current.
 	HeadOID string  `json:"head_oid,omitempty"`
+	Behind  int     `json:"behind,omitempty"` // commits the PR lacks from its base
 	CI      CIState `json:"ci"`
 	Review  Review  `json:"review"`
 	// Queued marks a PR waiting in its base branch's merge queue.

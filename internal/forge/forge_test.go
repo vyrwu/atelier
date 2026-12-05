@@ -117,6 +117,8 @@ func TestBuildQuery(t *testing.T) {
 	for _, want := range []string{
 		`s0b0: repository(owner: "owner", name: "repo")`,
 		`headRefName: "feat/x"`,
+		`baseRef { compare(headRef: "refs/heads/feat/x") { behindBy } }`,
+		`baseRef { compare(headRef: "refs/pull/100/head") { behindBy } }`,
 		`s0b1: repository(owner: "other", name: "thing")`,
 		`s0n0: repository(owner: "owner", name: "repo") { pullRequest(number: 100)`,
 		`s1b0: repository(owner: "a", name: "b")`, // every space, one round trip
@@ -208,7 +210,7 @@ func TestPRNodeToPR(t *testing.T) {
 	body := `{
 	  "number": 100, "title": "a title", "url": "https://github.com/o/r/pull/100",
 	  "state": "OPEN", "isDraft": true, "createdAt": "2026-01-02T03:04:05Z",
-	  "headRefName": "feat/x", "repository": {"nameWithOwner": "o/r"},
+	  "headRefName": "feat/x", "baseRef": {"compare": {"behindBy": 3}}, "repository": {"nameWithOwner": "o/r"},
 	  "reviewDecision": "CHANGES_REQUESTED",
 	  "comments": {"totalCount": 12},
 	  "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}
@@ -228,6 +230,9 @@ func TestPRNodeToPR(t *testing.T) {
 	}
 	if pr.Review != core.ReviewChanges {
 		t.Errorf("review = %q, want changes_requested", pr.Review)
+	}
+	if pr.Behind != 3 {
+		t.Errorf("behind = %d, want 3", pr.Behind)
 	}
 	if pr.Comments != 12 {
 		t.Errorf("comments = %d, want 12", pr.Comments)

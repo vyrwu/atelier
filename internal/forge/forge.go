@@ -56,7 +56,12 @@ type prNode struct {
 	ReviewDecision      string    `json:"reviewDecision"`
 	IsInMergeQueue      bool      `json:"isInMergeQueue"`
 	IsMergeQueueEnabled bool      `json:"isMergeQueueEnabled"`
-	Comments            struct {
+	BaseRef             struct {
+		Compare struct {
+			BehindBy int `json:"behindBy"`
+		} `json:"compare"`
+	} `json:"baseRef"`
+	Comments struct {
 		TotalCount int `json:"totalCount"`
 	} `json:"comments"`
 	Commits struct {
@@ -360,18 +365,23 @@ func buildQuery(ls []lookups) string {
 			if t.openOnly {
 				states = " states: OPEN,"
 			}
-			fmt.Fprintf(&b, "  s%db%d: repository(owner: %s, name: %s) { pullRequests(headRefName: %s,%s first: %d, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ...pr } } }\n",
-				k, i, gqlString(owner), gqlString(name), gqlString(t.branch), states, prsPerBranch)
+			fmt.Fprintf(&b, "  s%db%d: repository(owner: %s, name: %s) { pullRequests(headRefName: %s,%s first: %d, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { %s } } }\n",
+				k, i, gqlString(owner), gqlString(name), gqlString(t.branch), states, prsPerBranch, prSelection("refs/heads/"+t.branch))
 		}
 		for i, t := range l.numbers {
 			owner, name := splitRepo(t.repo)
-			fmt.Fprintf(&b, "  s%dn%d: repository(owner: %s, name: %s) { pullRequest(number: %d) { ...pr } }\n",
-				k, i, gqlString(owner), gqlString(name), t.number)
+			fmt.Fprintf(&b, "  s%dn%d: repository(owner: %s, name: %s) { pullRequest(number: %d) { %s } }\n",
+				k, i, gqlString(owner), gqlString(name), t.number, prSelection(fmt.Sprintf("refs/pull/%d/head", t.number)))
 		}
 	}
 	b.WriteString("}\n")
 	b.WriteString(prFields)
 	return b.String()
+}
+
+// Number lookups use GitHub's pull ref, which resolves in the base repo even for forks.
+func prSelection(head string) string {
+	return "...pr baseRef { compare(headRef: " + gqlString(head) + ") { behindBy } }"
 }
 
 // prsPerBranch bounds how many PRs one branch can contribute. A branch normally
@@ -457,6 +467,7 @@ func (n prNode) toPR(repoHint string) core.PR {
 		Head:         n.HeadRefName,
 		Base:         n.BaseRefName,
 		HeadOID:      n.HeadRefOid,
+		Behind:       n.BaseRef.Compare.BehindBy,
 		State:        classify(n.State, n.IsDraft),
 		CI:           classifyRollup(n.rollupState()),
 		Review:       classifyReview(n.ReviewDecision),
@@ -598,12 +609,7 @@ func SetPRState(pr core.PR, target core.PRState) (core.PR, error) {
 			return pr, err
 		}
 	}
-	fresh, err := viewPR(pr.Repo, pr.Number)
-	if err != nil {
-		return pr, err
-	}
-	fresh.Registered = pr.Registered
-	return fresh, nil
+	return refreshedPR(pr)
 }
 
 // prState re-queries just a PR's state (cheap — state + draft flag only).
@@ -652,12 +658,15 @@ func MergePR(pr core.PR, method core.MergeMethod, force bool) (core.PR, error) {
 	if err := ghPR(pr.Repo, pr.Number, "merge", mergeArgs(method, force, pr.MergeQueue)...); err != nil {
 		return pr, err
 	}
-	fresh, err := viewPR(pr.Repo, pr.Number)
-	if err != nil {
+	return refreshedPR(pr)
+}
+
+// RebasePR updates the remote head onto the PR's current base.
+func RebasePR(pr core.PR) (core.PR, error) {
+	if err := ghPR(pr.Repo, pr.Number, "update-branch", "--rebase"); err != nil {
 		return pr, err
 	}
-	fresh.Registered = pr.Registered
-	return fresh, nil
+	return refreshedPR(pr)
 }
 
 // ghPR runs `gh pr <verb> <number> --repo <owner/repo> [extra...]`. The --repo
@@ -699,18 +708,20 @@ func ghErrorLine(out string, err error) string {
 	return ""
 }
 
-// viewPR re-queries a single PR by number, through the same query as a refresh
-// so a re-rendered row carries exactly the fields a refreshed one does.
-func viewPR(repo string, number int) (core.PR, error) {
-	data, ok := runQuery(buildQuery([]lookups{{numbers: []numberTarget{{repo: repo, number: number}}}}))
+// refreshedPR uses the same query as a poll and preserves the local registration.
+func refreshedPR(pr core.PR) (core.PR, error) {
+	target := numberTarget{repo: pr.Repo, number: pr.Number}
+	data, ok := runQuery(buildQuery([]lookups{{numbers: []numberTarget{target}}}))
 	if !ok {
-		return core.PR{}, fmt.Errorf("query %s#%d", repo, number)
+		return pr, fmt.Errorf("query %s#%d", pr.Repo, pr.Number)
 	}
 	node := data["s0n0"]
 	if node == nil || node.PullRequest == nil {
-		return core.PR{}, fmt.Errorf("%s#%d not found", repo, number)
+		return pr, fmt.Errorf("%s#%d not found", pr.Repo, pr.Number)
 	}
-	return node.PullRequest.toPR(repo), nil
+	fresh := node.PullRequest.toPR(pr.Repo)
+	fresh.Registered = pr.Registered
+	return fresh, nil
 }
 
 // key is the dedupe identity for a PR: repo + "#" + number. The repo is folded

@@ -147,6 +147,9 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   switches between only open and draft PRs (the default) and all (Shift, as
   `M-a` is the agent), lit in the title line's `all │ active` switch — saved
   per space (`Workspace.PRsAll`, in state; zero value = active).
+  A down arrow counts commits behind the PR's base. `M-r` rebases an open or draft
+  PR onto that base on GitHub. Confirming a merge shows the merged or queued
+  icon immediately and reconciles it when GitHub answers.
   The diff is local `git diff <base>...HEAD` in the worktree on the PR's
   head branch in the PR's repo, after fetching the base (instant, offline, no
   size limit — GitHub's diff endpoint refuses past 20k lines); with no such
@@ -173,7 +176,7 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
   5): one GraphQL query (worktree branches + registered PRs by number) for every
   due space — the focused one after 5s, the rest after a minute — stamped in
   `PRsRefreshed`. Sweeps take turns under `core.LockPRs`, reading state under
-  it, and an `M-o`/`M-c`/`M-m`/`M-M` result is saved under it too, so an older answer never
+  it, and an `M-o`/`M-c`/`M-m`/`M-M`/`M-r` result is saved under it too, so an older answer never
   lands over a newer one. Merged PRs are never re-fetched: a branch whose
   cached PRs have all merged is settled and asked only for open PRs. The
   status jobs pin the state, config, cache, and root paths. The overlay never
