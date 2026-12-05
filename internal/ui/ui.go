@@ -416,14 +416,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = ""
 		// Reconcile to the re-queried ground-truth PR (match by repo+number),
 		// which can re-sort it; the cursor stays on its PR.
-		m.keepPRCursor(func() {
-			for i := range m.all {
-				if m.all[i].Slug != msg.slug {
-					continue
-				}
-				replacePR(m.all[i].PRs, msg.pr)
-			}
-		})
+		m.keepPRCursor(func() { replacePR(m.all, msg.pr) })
 		return m, nil
 	case tea.KeyMsg:
 		switch msg.String() {

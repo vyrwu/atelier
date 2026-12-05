@@ -18,7 +18,6 @@ import (
 // prMutatedMsg carries the result of a GitHub action back into the
 // model so the row re-renders in place.
 type prMutatedMsg struct {
-	slug   string
 	repo   string
 	number int
 	pr     core.PR
@@ -72,44 +71,53 @@ func (m Model) changePR(preview core.PR, change func() (core.PR, error)) (tea.Mo
 	if m.prPending[k] {
 		return m, nil
 	}
-	slug := m.curWS.Slug
 	m.err = ""
 	m.keepPRCursor(func() {
 		m.prKept = k
-		replacePR(m.curWS.PRs, preview)
+		for i := range m.all {
+			if row := findPR(m.all[i].PRs, preview); row != nil {
+				row.State, row.Queued = preview.State, preview.Queued
+			}
+		}
 	})
 	m.prPending[k] = true
 	return m, func() tea.Msg {
 		fresh, err := change()
 		if err == nil {
-			err = savePR(slug, fresh)
+			err = savePR(fresh)
 		}
-		return prMutatedMsg{slug: slug, repo: preview.Repo, number: preview.Number, pr: fresh, err: err}
+		return prMutatedMsg{repo: preview.Repo, number: preview.Number, pr: fresh, err: err}
 	}
 }
 
-func replacePR(prs []core.PR, pr core.PR) {
+func findPR(prs []core.PR, pr core.PR) *core.PR {
 	for i := range prs {
 		if strings.EqualFold(prs[i].Repo, pr.Repo) && prs[i].Number == pr.Number {
-			pr.Registered = pr.Registered || prs[i].Registered
-			prs[i] = pr
-			return
+			return &prs[i]
+		}
+	}
+	return nil
+}
+
+func replacePR(spaces []core.Workspace, pr core.PR) {
+	for i := range spaces {
+		if row := findPR(spaces[i].PRs, pr); row != nil {
+			pr.Registered = row.Registered
+			*row = pr
 		}
 	}
 }
 
-// savePR writes one re-queried PR into a space's cache, under the sweep lock so
+// savePR writes one re-queried PR to every space tracking it, under the sweep lock so
 // a sweep that read the PR before the change can't land after it.
-func savePR(slug string, pr core.PR) error {
+func savePR(pr core.PR) error {
 	unlock, err := core.LockPRs()
 	if err != nil {
 		return err
 	}
 	defer unlock()
 	return core.Update(func(s *core.State) {
-		if w := s.Find(slug); w != nil {
-			replacePR(w.PRs, pr)
-		}
+		replacePR(s.Workspaces, pr)
 	})
 }
 
