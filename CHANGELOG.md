@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0](https://github.com/vyrwu/atelier/compare/v1.2.0...v1.3.0) (2026-12-05)
+
+
+### Features
+
+* **agent:** Restore Antigravity CLI support ([#124](https://github.com/vyrwu/atelier/issues/124)) ([514ecc7](https://github.com/vyrwu/atelier/commit/514ecc75efd661d3a255c494a6fc60c0b4fddb98))
+* **agent:** Show the 5h quota only above 80% ([#133](https://github.com/vyrwu/atelier/issues/133)) ([0be4bf1](https://github.com/vyrwu/atelier/commit/0be4bf1d15b80b48d3eee4967b8ac813fba45a58))
+* **cli:** Administer a space's windows ([#120](https://github.com/vyrwu/atelier/issues/120)) ([d2001a8](https://github.com/vyrwu/atelier/commit/d2001a83015b3086e01a4202a9b09b1e13998bc2))
+* **ui:** Count merge-queued PRs in M-s ([#134](https://github.com/vyrwu/atelier/issues/134)) ([9a7ae74](https://github.com/vyrwu/atelier/commit/9a7ae744ccb28b4f74db17c5d96bbcc90aede631))
+* **ui:** Default M-p to active PRs, M-A for all ([#127](https://github.com/vyrwu/atelier/issues/127)) ([45bbeb6](https://github.com/vyrwu/atelier/commit/45bbeb6a8f48dd1669271516a5398449830a37ce))
+* **ui:** Focus spaces at the top of M-s ([#119](https://github.com/vyrwu/atelier/issues/119)) ([0b24aa1](https://github.com/vyrwu/atelier/commit/0b24aa1ca90ebd1227108768b9d30ade4ef2030d))
+* **ui:** merge and force-merge pull requests with M-m and M-M ([#136](https://github.com/vyrwu/atelier/issues/136)) ([1075d33](https://github.com/vyrwu/atelier/commit/1075d333460dc3a7c8e7c82beb19cea788f9731b))
+* **ui:** Pin new spaces while focused ([#131](https://github.com/vyrwu/atelier/issues/131)) ([1581881](https://github.com/vyrwu/atelier/commit/1581881c6b363bed3268c5b05637dc76fbd09006))
+* **ui:** Rebase PRs and show merge state ([#138](https://github.com/vyrwu/atelier/issues/138)) ([10b9de5](https://github.com/vyrwu/atelier/commit/10b9de59fb87105f95de82ff757f9520fd6006f1))
+
+
+### Bug fixes
+
+* **agent:** Drop the Antigravity quota tilde ([#132](https://github.com/vyrwu/atelier/issues/132)) ([bf8928b](https://github.com/vyrwu/atelier/commit/bf8928bf5261224cf1978f81812bda44e2023aef))
+* **agent:** Migrate legacy workspace guides on launch ([#130](https://github.com/vyrwu/atelier/issues/130)) ([66168bf](https://github.com/vyrwu/atelier/commit/66168bf3e9a49257fc313a8feb4efc5aa665ed47))
+* **agent:** Read Antigravity quota between sessions ([#135](https://github.com/vyrwu/atelier/issues/135)) ([8837632](https://github.com/vyrwu/atelier/commit/88376327b98bd2aebc85a426943f4d4fb992f0da))
+* **agent:** Show Antigravity quota as 5h and 7d ([#128](https://github.com/vyrwu/atelier/issues/128)) ([7cd5907](https://github.com/vyrwu/atelier/commit/7cd590760563ab302001a9d073d3391e9bc5a277))
+
+
+### Performance
+
+* **ui:** Draw popups without walking the Trash ([#126](https://github.com/vyrwu/atelier/issues/126)) ([db51a4b](https://github.com/vyrwu/atelier/commit/db51a4bf5360163576a246583b2a262cc47750db))
+
 ## [1.2.0](https://github.com/vyrwu/atelier/compare/v1.1.0...v1.2.0) (2026-11-08)
 
 
