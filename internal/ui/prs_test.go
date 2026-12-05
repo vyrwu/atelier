@@ -2,6 +2,8 @@ package ui
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -182,7 +184,7 @@ func TestSavePRWritesTheCache(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := savePR("s", core.PR{Repo: "o/r", Number: 1, State: core.PRClosed}); err != nil {
+	if err := savePR(core.PR{Repo: "o/r", Number: 1, State: core.PRClosed}); err != nil {
 		t.Fatal(err)
 	}
 	if got := core.Load().Find("s").PRs[0].State; got != core.PRClosed {
@@ -339,7 +341,7 @@ func TestActingOnAPRKeepsTheCursorOnIt(t *testing.T) {
 		t.Errorf("M-o: cursor on #%d over %v, want #3 at the top", selected(m), listed(m))
 	}
 	// GitHub's answer can re-sort it again; the cursor still follows.
-	next, _ = m.Update(prMutatedMsg{slug: "s", repo: draft.Repo, number: 3, pr: draft})
+	next, _ = m.Update(prMutatedMsg{repo: draft.Repo, number: 3, pr: draft})
 	if m = next.(Model); selected(m) != 3 {
 		t.Errorf("reconciled back to draft: cursor on #%d over %v, want #3", selected(m), listed(m))
 	}
@@ -559,7 +561,7 @@ func TestReopeningAKeptPRKeepsTheCursorOnIt(t *testing.T) {
 		t.Fatalf("M-o on the kept row: cmd=%v cursor on %q, want a reopen sent and #2 selected", cmd != nil, m.selectedPR())
 	}
 	// The reopen fails, and the next re-read puts it back to closed.
-	next, _ = m.Update(prMutatedMsg{slug: "s", repo: "wawafertility/infrastructure", number: 2, err: errors.New("denied")})
+	next, _ = m.Update(prMutatedMsg{repo: "wawafertility/infrastructure", number: 2, err: errors.New("denied")})
 	next, _ = next.(Model).Update(cacheTickMsg{})
 	if m = next.(Model); m.selectedPR() != kept {
 		t.Errorf("after a failed reopen: cursor on %q over %v, want #2", m.selectedPR(), listed(m))
@@ -610,6 +612,7 @@ func TestKeptPRGoneFromTheCacheIsLetGo(t *testing.T) {
 }
 
 var (
+	keyRebase     = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}, Alt: true}
 	keyMerge      = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}, Alt: true}
 	keyForceMerge = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}, Alt: true}
 )
@@ -693,9 +696,7 @@ func TestMergeConfirmFlow(t *testing.T) {
 		t.Fatalf("after cancel: screen=%v confirm=%+v cmd=%v", m.screen, m.confirmMerge, cmd != nil)
 	}
 
-	// Open again and confirm with y: stays PROpen in flight (marked pending and
-	// kept), then turns PRMerged when prMutatedMsg lands — still under the cursor
-	// in active view until the cursor moves off it.
+	// Confirmation immediately shows the merged row under the cursor.
 	next, _ = m.Update(keyMerge)
 	next, cmd = next.(Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	m = next.(Model)
@@ -703,13 +704,18 @@ func TestMergeConfirmFlow(t *testing.T) {
 	if m.screen != scrPRs || m.confirmMerge != nil || cmd == nil || !m.prPending[k] || m.prKept != k {
 		t.Fatalf("after confirm: screen=%v confirm=%v cmd=%v pending=%v kept=%q", m.screen, m.confirmMerge != nil, cmd != nil, m.prPending[k], m.prKept)
 	}
-	if m.all[0].PRs[0].State != core.PROpen {
-		t.Errorf("state flipped before GitHub answered: %q", m.all[0].PRs[0].State)
+	next, _ = m.Update(cacheTickMsg{})
+	m = next.(Model)
+	if m.selectedPR() != k || prGlyph(m.flatPRs()[m.prSel]) != prStateGlyph(core.PRMerged) {
+		t.Errorf("pending merge: cursor=%q PR=%+v", m.selectedPR(), m.flatPRs()[m.prSel])
+	}
+	if got := core.Load().Find("s").PRs[0].State; got != core.PROpen {
+		t.Errorf("pending merge on disk = %q, want open", got)
 	}
 
 	merged := p1
 	merged.State = core.PRMerged
-	next, _ = m.Update(prMutatedMsg{slug: "s", repo: p1.Repo, number: p1.Number, pr: merged})
+	next, _ = m.Update(prMutatedMsg{repo: p1.Repo, number: p1.Number, pr: merged})
 	m = next.(Model)
 	if m.prPending[k] || m.selectedPR() != k || m.flatPRs()[m.prSel].State != core.PRMerged || !reflect.DeepEqual(listed(m), []int{2, 1}) {
 		t.Errorf("after merge landed: pending=%v selected=%q state=%q listed=%v", m.prPending[k], m.selectedPR(), m.flatPRs()[m.prSel].State, listed(m))
@@ -726,7 +732,7 @@ func TestMergeConfirmFlow(t *testing.T) {
 	next, _ = m.Update(keyMerge)
 	next, _ = next.(Model).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	k2 := prKey(p2.Repo, p2.Number)
-	next, _ = next.(Model).Update(prMutatedMsg{slug: "s", repo: p2.Repo, number: p2.Number, err: errors.New("gh pr merge: review required")})
+	next, _ = next.(Model).Update(prMutatedMsg{repo: p2.Repo, number: p2.Number, err: errors.New("gh pr merge: review required")})
 	m = next.(Model)
 	if m.prPending[k2] || !strings.Contains(m.err, "review required") || m.flatPRs()[m.prSel].State != core.PROpen {
 		t.Errorf("after failed merge: pending=%v err=%q state=%q", m.prPending[k2], m.err, m.flatPRs()[m.prSel].State)
@@ -749,6 +755,16 @@ func TestMergeConfirmMergeQueue(t *testing.T) {
 		t.Errorf("queue dialog missing queue label:\n%s", v)
 	}
 
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if row := next.(Model).flatPRs()[0]; !row.Queued || row.State != core.PROpen {
+		t.Fatalf("pending queue entry: %+v", row)
+	}
+	next, _ = next.(Model).Update(prMutatedMsg{repo: p.Repo, number: p.Number, err: errors.New("queue rejected")})
+	m = next.(Model)
+	if m.flatPRs()[0].Queued {
+		t.Fatal("queue badge survived rejection")
+	}
+
 	// M-M on the same PR bypasses the queue and falls back to default methods
 	// when the repo's allowed list wasn't cached yet.
 	next, _ = m.Update(keyForceMerge)
@@ -759,16 +775,19 @@ func TestMergeConfirmMergeQueue(t *testing.T) {
 	if v := ansiRe.ReplaceAllString(got.View(), ""); !strings.Contains(v, "Force merge #1?") || !strings.Contains(v, "Bypasses merge queue") {
 		t.Errorf("force-merge queue dialog missing warning:\n%s", v)
 	}
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if row := next.(Model).flatPRs()[0]; row.Queued || row.State != core.PRMerged {
+		t.Fatalf("pending force merge: %+v", row)
+	}
 }
 
-// Off the PR view, M-m and M-M are swallowed so text fields don't type m/M.
-func TestMergeKeysSwallowedOffPRView(t *testing.T) {
+func TestPRKeysSwallowedOffPRView(t *testing.T) {
 	m := prsModel(t, prState(1, core.PROpen, 10))
 	m.filter.Focus()
 	m.intent = textarea.New()
 	m.intent.Focus()
 	for _, scr := range []screen{scrActive, scrTrash, scrWorktrees, scrNew} {
-		for _, k := range []tea.KeyMsg{keyMerge, keyForceMerge} {
+		for _, k := range []tea.KeyMsg{keyMerge, keyForceMerge, keyRebase} {
 			m.screen = scr
 			next, _ := m.Update(k)
 			got := next.(Model)
@@ -776,5 +795,96 @@ func TestMergeKeysSwallowedOffPRView(t *testing.T) {
 				t.Errorf("screen %d key %q: filter=%q intent=%q confirm=%v", scr, k.String(), got.filter.Value(), got.intent.Value(), got.confirmMerge != nil)
 			}
 		}
+	}
+}
+
+func TestMergeAcrossSpaces(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	pr := prState(1, core.PROpen, 10)
+	pr.Registered = true
+	other := pr
+	other.Repo, other.Registered = strings.ToUpper(pr.Repo), false
+	m := prsModel(t, pr)
+	if err := core.Update(func(s *core.State) {
+		s.Workspaces = append(s.Workspaces, core.Workspace{Slug: "other", PRs: []core.PR{other}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.all = core.Load().Workspaces
+	m.curWS = &m.all[0]
+	next, _ := m.Update(keyMerge)
+	next, _ = next.(Model).Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if got := m.all[1].PRs[0]; got.State != core.PRMerged || got.Registered || got.Repo != other.Repo {
+		t.Fatalf("other space during merge: %+v", got)
+	}
+	pr.State = core.PRMerged
+	if err := savePR(pr); err != nil {
+		t.Fatal(err)
+	}
+	next, _ = m.Update(prMutatedMsg{repo: pr.Repo, number: pr.Number, pr: pr})
+	next, _ = next.(Model).Update(cacheTickMsg{})
+	for i, w := range next.(Model).all {
+		if got := w.PRs[0]; got.State != core.PRMerged || got.Registered != (i == 0) {
+			t.Errorf("%s after cache refresh: %+v", w.Slug, got)
+		}
+	}
+}
+
+func TestRebaseKeyAndBehindBadge(t *testing.T) {
+	for _, state := range []core.PRState{core.PROpen, core.PRDraft, core.PRClosed, core.PRMerged} {
+		p := prState(1, state, 10)
+		p.Behind = 3
+		m := prsModel(t, p)
+		m.curWS.PRsAll = true
+		active := state == core.PROpen || state == core.PRDraft
+		if row := m.renderPRRow(prEntry{pr: p}, true); strings.Contains(row, "3"+iconBehind) != active {
+			t.Errorf("%s: wrong behind badge in %q", state, row)
+		}
+		next, cmd := m.Update(keyRebase)
+		m = next.(Model)
+		if (cmd != nil) != active || (m.err == "") != active {
+			t.Errorf("%s: rebase cmd=%v err=%q", state, cmd != nil, m.err)
+		}
+		if !active {
+			continue
+		}
+		for _, key := range []tea.KeyMsg{keyRebase, keyClose, keyMerge} {
+			next, cmd = m.Update(key)
+			if cmd != nil || next.(Model).screen != scrPRs {
+				t.Errorf("%s started another action during rebase", key.String())
+			}
+		}
+		p.Behind = 0
+		next, _ = m.Update(prMutatedMsg{repo: p.Repo, number: p.Number, pr: p})
+		m = next.(Model)
+		if trailer := m.prTrailer(m.flatPRs()[m.prSel]); strings.Contains(trailer, iconBehind) || strings.Contains(trailer, "…") {
+			t.Errorf("%s: rebase result kept stale trailer %q", state, trailer)
+		}
+	}
+}
+
+func TestRebaseKeyReportsGitHubConflict(t *testing.T) {
+	bin := t.TempDir()
+	gh := `#!/bin/sh
+if [ "$*" = "pr update-branch 7 --repo o/r --rebase" ]; then
+	echo "rebase conflict" >&2
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	pr := core.PR{Repo: "o/r", Number: 7, State: core.PROpen, Behind: 2}
+	m := prsModel(t, pr)
+	next, cmd := m.Update(keyRebase)
+	if cmd == nil {
+		t.Fatal("missing rebase command")
+	}
+	next, _ = next.(Model).Update(cmd())
+	m = next.(Model)
+	if !strings.Contains(m.err, "rebase conflict") || m.flatPRs()[0].Behind != 2 || len(m.prPending) != 0 {
+		t.Errorf("after rejected rebase: error=%q PRs=%+v pending=%v", m.err, m.flatPRs(), m.prPending)
 	}
 }

@@ -409,26 +409,14 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prMutatedMsg:
 		delete(m.prPending, prKey(msg.repo, msg.number))
 		if msg.err != nil {
-			// The command failed (or raced a stale state) — surface it; the next
-			// cache tick puts the row back to what GitHub last said.
+			m.refreshPRs(core.Load())
 			m.err = msg.err.Error()
 			return m, nil
 		}
 		m.err = ""
 		// Reconcile to the re-queried ground-truth PR (match by repo+number),
 		// which can re-sort it; the cursor stays on its PR.
-		m.keepPRCursor(func() {
-			for i := range m.all {
-				if m.all[i].Slug != msg.slug {
-					continue
-				}
-				for j := range m.all[i].PRs {
-					if strings.EqualFold(m.all[i].PRs[j].Repo, msg.pr.Repo) && m.all[i].PRs[j].Number == msg.pr.Number {
-						m.all[i].PRs[j] = msg.pr
-					}
-				}
-			}
-		})
+		m.keepPRCursor(func() { replacePR(m.all, msg.pr) })
 		return m, nil
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -516,8 +504,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// text field would type "A".
 			return m, nil
 		}
-		if (msg.String() == "alt+m" || msg.String() == "alt+M") && m.screen != scrPRs {
-			// M-m / M-M merge a PR; anywhere else a text field would type "m"/"M".
+		if (msg.String() == "alt+m" || msg.String() == "alt+M" || msg.String() == "alt+r") && m.screen != scrPRs {
 			return m, nil
 		}
 		switch m.screen {
@@ -601,7 +588,7 @@ func (m Model) screenFooter() string {
 	case scrNew:
 		return hintStyle.Render("↵ start (background)  ·  ⌥↵ start & open  ·  tab switch agent  ·  ^j newline  ·  esc close")
 	case scrPRs:
-		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-m merge", "M-M force", "M-y copy", "M-A all/active")
+		return m.footer("diff", "M-e checks", "M-b browser", "M-o open", "M-c close", "M-m merge", "M-M force", "M-r rebase", "M-y copy", "M-A all/active")
 	case scrWorktrees:
 		return m.footer("shell")
 	case scrConfirm:

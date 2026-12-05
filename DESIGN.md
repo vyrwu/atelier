@@ -375,7 +375,7 @@ predictable failure mode. They are enforced in review.
 Deferred deliberately. Each needs the three-times rule to return.
 
 - Checking out, commenting on, or approving pull requests (atelier shows a PR's
-  diff and checks, and reopens, closes, marks ready, or merges it — nothing
+  diff and checks, and reopens, closes, marks ready, rebases, or merges it — nothing
   more)
 - CI failure triage (atelier opens a PR's logs in gh-enhance; it does not read
   them)

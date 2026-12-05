@@ -15,10 +15,9 @@ import (
 	"github.com/vyrwu/atelier/internal/forge"
 )
 
-// prMutatedMsg carries the result of an M-o/M-c/M-m/M-M action back into the
+// prMutatedMsg carries the result of a GitHub action back into the
 // model so the row re-renders in place.
 type prMutatedMsg struct {
-	slug   string
 	repo   string
 	number int
 	pr     core.PR
@@ -65,46 +64,60 @@ func (m Model) applyCache(st *core.State) {
 	}
 }
 
-// setPRStateCmd applies a state change on GitHub, re-queries the PR, and saves
-// it to the cache.
-func setPRStateCmd(slug string, pr core.PR, target core.PRState) tea.Cmd {
-	return func() tea.Msg {
-		fresh, err := forge.SetPRState(pr, target)
-		if err == nil {
-			err = savePR(slug, fresh)
+// changePR shows the expected result until GitHub answers. Only the re-queried
+// PR is written to the cache.
+func (m Model) changePR(preview core.PR, change func() (core.PR, error)) (tea.Model, tea.Cmd) {
+	k := prKey(preview.Repo, preview.Number)
+	if m.prPending[k] {
+		return m, nil
+	}
+	m.err = ""
+	m.keepPRCursor(func() {
+		m.prKept = k
+		for i := range m.all {
+			if row := findPR(m.all[i].PRs, preview); row != nil {
+				row.State, row.Queued = preview.State, preview.Queued
+			}
 		}
-		return prMutatedMsg{slug: slug, repo: pr.Repo, number: pr.Number, pr: fresh, err: err}
+	})
+	m.prPending[k] = true
+	return m, func() tea.Msg {
+		fresh, err := change()
+		if err == nil {
+			err = savePR(fresh)
+		}
+		return prMutatedMsg{repo: preview.Repo, number: preview.Number, pr: fresh, err: err}
 	}
 }
 
-// mergePRCmd merges (or enqueues) a PR on GitHub, re-queries it, and saves it
-// to the cache.
-func mergePRCmd(slug string, pr core.PR, method core.MergeMethod, force bool) tea.Cmd {
-	return func() tea.Msg {
-		fresh, err := forge.MergePR(pr, method, force)
-		if err == nil {
-			err = savePR(slug, fresh)
+func findPR(prs []core.PR, pr core.PR) *core.PR {
+	for i := range prs {
+		if strings.EqualFold(prs[i].Repo, pr.Repo) && prs[i].Number == pr.Number {
+			return &prs[i]
 		}
-		return prMutatedMsg{slug: slug, repo: pr.Repo, number: pr.Number, pr: fresh, err: err}
+	}
+	return nil
+}
+
+func replacePR(spaces []core.Workspace, pr core.PR) {
+	for i := range spaces {
+		if row := findPR(spaces[i].PRs, pr); row != nil {
+			pr.Registered = row.Registered
+			*row = pr
+		}
 	}
 }
 
-// savePR writes one re-queried PR into a space's cache, under the sweep lock so
+// savePR writes one re-queried PR to every space tracking it, under the sweep lock so
 // a sweep that read the PR before the change can't land after it.
-func savePR(slug string, pr core.PR) error {
+func savePR(pr core.PR) error {
 	unlock, err := core.LockPRs()
 	if err != nil {
 		return err
 	}
 	defer unlock()
 	return core.Update(func(s *core.State) {
-		if w := s.Find(slug); w != nil {
-			for j := range w.PRs {
-				if strings.EqualFold(w.PRs[j].Repo, pr.Repo) && w.PRs[j].Number == pr.Number {
-					w.PRs[j] = pr
-				}
-			}
-		}
+		replacePR(s.Workspaces, pr)
 	})
 }
 
@@ -416,6 +429,15 @@ func (m Model) updatePRs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.mutatePR(pr, core.PRClosed)
 		}
 		return m, nil
+	case "alt+r":
+		if pr, ok := sel(); ok {
+			if pr.State != core.PROpen && pr.State != core.PRDraft {
+				m.err = fmt.Sprintf("#%d is %s", pr.Number, pr.State)
+				return m, nil
+			}
+			return m.changePR(pr, func() (core.PR, error) { return forge.RebasePR(pr) })
+		}
+		return m, nil
 	case "alt+m":
 		if pr, ok := sel(); ok {
 			return m.askMerge(pr, false)
@@ -471,16 +493,10 @@ func (m Model) mutatePR(pr core.PR, target core.PRState) (tea.Model, tea.Cmd) {
 	if pr.State == target {
 		return m, nil // already there
 	}
-	m.err = ""
-	// Optimistic: flip now, with the cursor kept on the PR as it re-sorts —
-	// listed even if the active view would hide it now (closed), so the change
-	// shows in flight until the cursor moves on.
-	m.keepPRCursor(func() {
-		m.prKept = prKey(pr.Repo, pr.Number)
-		m.setPRStateLocal(pr.Repo, pr.Number, target)
-	})
-	m.prPending[prKey(pr.Repo, pr.Number)] = true
-	return m, setPRStateCmd(m.curWS.Slug, pr, target)
+	preview := pr
+	preview.State = target
+	preview.Queued = false
+	return m.changePR(preview, func() (core.PR, error) { return forge.SetPRState(pr, target) })
 }
 
 // defaultMergeMethods is offered when a PR's repository capabilities haven't
@@ -523,20 +539,13 @@ func (m Model) askMerge(pr core.PR, force bool) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// startMergePR marks pr in flight and fires the GitHub merge. Unlike M-o/M-c,
-// it waits for GitHub's answer before changing the row's state, since a merge
-// can be rejected (missing checks/review) or enter a merge queue.
 func (m Model) startMergePR(pr core.PR, method core.MergeMethod, force bool) (tea.Model, tea.Cmd) {
-	if m.curWS == nil {
-		return m, nil
+	preview := pr
+	preview.Queued = pr.MergeQueue && !force
+	if !preview.Queued {
+		preview.State = core.PRMerged
 	}
-	k := prKey(pr.Repo, pr.Number)
-	m.err = ""
-	m.keepPRCursor(func() {
-		m.prKept = k
-	})
-	m.prPending[k] = true
-	return m, mergePRCmd(m.curWS.Slug, pr, method, force)
+	return m.changePR(preview, func() (core.PR, error) { return forge.MergePR(pr, method, force) })
 }
 
 // keepPRCursor runs change and keeps the cursor on the PR it was on. If that PR
@@ -601,18 +610,6 @@ func (m *Model) releasePR() {
 func (m *Model) clampPRSel() {
 	if n := len(m.flatPRs()); m.prSel >= n {
 		m.prSel = max(n-1, 0)
-	}
-}
-
-// setPRStateLocal flips a PR's state in the in-memory model (optimistic update),
-// leaving persistence to the ground-truth reconcile in prMutatedMsg.
-func (m Model) setPRStateLocal(repo string, number int, state core.PRState) {
-	for i := range m.all {
-		for j := range m.all[i].PRs {
-			if m.all[i].PRs[j].Repo == repo && m.all[i].PRs[j].Number == number {
-				m.all[i].PRs[j].State = state
-			}
-		}
 	}
 }
 
@@ -702,6 +699,11 @@ func (m Model) prTrailer(pr core.PR) string {
 	var parts []string
 	if m.prPending[prKey(pr.Repo, pr.Number)] {
 		parts = append(parts, faintStyle.Render("…")) // state change in flight
+	}
+	if pr.State == core.PROpen || pr.State == core.PRDraft {
+		if badge := countBadge(pr.Behind, iconBehind, cClosed); badge != "" {
+			parts = append(parts, badge)
+		}
 	}
 	if g := ciGlyph(pr.CI); g != "" {
 		parts = append(parts, g)

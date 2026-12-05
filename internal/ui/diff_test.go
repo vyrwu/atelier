@@ -217,9 +217,7 @@ func TestPagerPreference(t *testing.T) {
 	}
 }
 
-// Enter reads the change; M-b is the way out to GitHub. M-r, which used to open
-// the diff, is gone — pressing it must not quietly do something else.
-func TestPRViewKeysForDiffAndBrowse(t *testing.T) {
+func TestPREnterOpensDiff(t *testing.T) {
 	ws := &core.Workspace{Slug: "s", Session: "s", PRs: []core.PR{
 		{Repo: "o/r", Number: 1, Title: "a pr", State: core.PROpen, Head: "x", Base: "main"},
 	}}
@@ -231,15 +229,6 @@ func TestPRViewKeysForDiffAndBrowse(t *testing.T) {
 	next, cmd := m.updatePRs(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil && next.(Model).err == "" {
 		t.Error("enter did nothing — it should open the diff")
-	}
-
-	// M-r is retired: it must fall through to the filter, not to an action.
-	before := m.filter.Value()
-	after, _ := m.updatePRs(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}, Alt: true})
-	if got := after.(Model); got.err != "" {
-		t.Errorf("M-r still triggers something: %q", got.err)
-	} else if got.filter.Value() == before && got.screen != scrPRs {
-		t.Error("M-r left the view")
 	}
 }
 
