@@ -26,7 +26,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="atelier demo: starting spaces from the splash, switching between them, and reviewing a stack of pull requests, their diffs, and worktrees" width="800">
+  <img src="docs/atelier-home.png" alt="Atelier home screen showing agent usage, keyboard shortcuts, and installed tools" width="800">
 </p>
 
 atelier runs several coding agents side by side in your terminal, each on its
