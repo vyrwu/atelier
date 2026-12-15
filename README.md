@@ -101,8 +101,9 @@ Press `M-n`, describe a task, and press `Enter` (`Tab` cycles through agents).
 `M-s` lists your spaces. `M-` means `Alt` (`Option` on a Mac).
 
 Using Codex? Its first launch asks you to review new hooks: trust atelier's (the
-ones running `atelier hook`). Until you do, Codex spaces show no status. An
-upgrade that adds one (such as `Interrupt`) asks again for that one.
+ones running `atelier hook`). Until you do, Codex spaces show no status. When
+a newer atelier adds one (such as `Interrupt`), Codex asks about it after the
+next `atelier` or `atelier install`.
 
 For Grok, install [Grok Build](https://docs.x.ai/build/overview) and run `grok login`
 with your subscription account. Atelier reuses its login and selected model;

@@ -98,6 +98,7 @@ func TestGrokHookStatus(t *testing.T) {
 		{`{"hookEventName":"StopFailure","subagentType":"explore"}`, ""},
 		{`{"hookEventName":"stop","subagentType":"explore"}`, ""},
 		{`{"hookEventName":"notification","notificationType":"permission_prompt","subagentType":"explore"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"idle_prompt","subagentType":"explore"}`, ""},
 		{`{"hook_event_name":"unknown"}`, ""},
 		{`{broken`, ""},
 	} {

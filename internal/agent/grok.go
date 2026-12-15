@@ -111,6 +111,9 @@ func GrokHookStatus(data []byte, prior string) string {
 		case "permission_prompt", "elicitation_dialog":
 			return "blocked"
 		case "idle_prompt":
+			if h.Subagent != "" {
+				return ""
+			}
 			// Grok sends this delayed reminder even after StopFailure. Keep
 			// the failure visible until the operator returns or starts a turn.
 			if prior != "blocked" {

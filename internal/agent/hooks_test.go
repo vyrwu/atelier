@@ -83,6 +83,9 @@ func TestNativeHookStatus(t *testing.T) {
 		{"answered", "working", `{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}`, b, w},
 		{"resume", "idle", `{"hook_event_name":"SessionStart","source":"resume"}`, w, i},
 		{"unknown status", "busy", ``, i, ""},
+		// Cut at the read limit, it could be a subagent's: no work over a prompt.
+		{"truncated tool", "working", `{"hook_event_name":"PostToolUse","agent_id":"a1","tool_respo`, b, ""},
+		{"truncated stop", "idle", `{"hook_event_name":"Stop","last_assistant_mess`, w, i},
 	}
 	for _, k := range []Kind{Claude, Codex} {
 		for _, c := range cases {

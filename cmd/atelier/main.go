@@ -61,7 +61,7 @@ func run(cmd string, args []string) error {
 		return handoff(arg(args, 0), arg(args, 1), arg(args, 2))
 	case "win": // atelier win ls|restart|kill — a space's windows; the keys' own form is winNav's
 		return win(args)
-	case "hook": // atelier hook <working|blocked|idle>
+	case "hook": // atelier hook <working|blocked|idle|grok>, the event's JSON on stdin
 		return hook(arg(args, 0))
 	case "usage": // tmux quota status job, or native Claude status-line input
 		return usage(args)
@@ -534,8 +534,14 @@ func createWorkspace(args []string) error {
 	if gitCfg := agent.GitConfigGlobal(); gitCfg != "" {
 		_ = tmux.SetSessionEnv(slug, "GIT_CONFIG_GLOBAL", gitCfg) // future windows too
 	}
-	_ = tmux.SetTitle(slug, w.Title)              // placeholder title on the status line
-	_ = agent.SetStatus(slug, core.StatusWorking) // it's launching — show working at once
+	_ = tmux.SetTitle(slug, w.Title) // placeholder title on the status line
+	// It's launching: show working at once, unless the agent has already reported.
+	_ = agent.Report(slug, func(prior core.AgentStatus) core.AgentStatus {
+		if prior == "" {
+			return core.StatusWorking
+		}
+		return ""
+	})
 
 	outer := flagVal(args, "--outer")
 	if hasFlag(args, "--switch") {

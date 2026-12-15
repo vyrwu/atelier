@@ -10,6 +10,7 @@ package agent
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -270,11 +271,7 @@ func report(session string, next func(prior core.AgentStatus) core.AgentStatus, 
 		st = prior
 	}
 	if st != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		body := fmt.Sprintf("%s\n%d\n", st, time.Now().Unix())
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		if err := saveStatus(path, st); err != nil {
 			return err
 		}
 	} else {
@@ -282,6 +279,24 @@ func report(session string, next func(prior core.AgentStatus) core.AgentStatus, 
 	}
 	show(recorded, st)
 	return nil
+}
+
+// saveStatus replaces the status file atomically: the badge's recount reads
+// every space's file without its lock, and must never see one half-written.
+func saveStatus(path string, st core.AgentStatus) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // no-op once renamed
+	_, err = fmt.Fprintf(tmp, "%s\n%d\n", st, time.Now().Unix())
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // pushStatus shows st as session's marker and recounts the attention badge.

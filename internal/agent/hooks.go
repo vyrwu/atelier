@@ -467,7 +467,12 @@ func nativeHookStatus(st core.AgentStatus, payload []byte, prior core.AgentStatu
 		AgentID string `json:"agent_id"`
 		Tool    string `json:"tool_name"`
 	}
-	_ = json.Unmarshal(payload, &h) // no payload: the event's own status
+	// Without a payload (a hook run by hand) the event's own status stands. One
+	// that does not parse (cut at hookInput's limit) could be a subagent's, so
+	// it cannot report work over a prompt.
+	if len(payload) > 0 && json.Unmarshal(payload, &h) != nil && st == core.StatusWorking {
+		return ""
+	}
 	switch {
 	case h.AgentID != "":
 		if st == core.StatusWorking && prior != core.StatusBlocked {
