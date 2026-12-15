@@ -152,8 +152,6 @@ func runHandoff(slug string, to agent.Kind, token string) error {
 		return err
 	}
 	_ = agent.SetStatus(ws.Session, core.StatusWorking)
-	_ = tmux.SetStatusMarker(ws.Session, agent.StatusMarker(core.StatusWorking))
-	agent.RefreshAttention()
 
 	// The incoming agent resumes its own earlier conversation here; handed to
 	// itself, the point is deliberately a new one.

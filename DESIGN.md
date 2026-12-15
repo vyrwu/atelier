@@ -180,7 +180,8 @@ atomically; a crash mid-write leaves the previous state intact.
 **NFR-R5 — Stale status is detected.** An agent whose process died shows as
 **gone**, not its last status. A **working** status with no fresh signal for 20
 minutes (a turn that died without its stop event) reads as **idle** until the
-next tool event.
+next tool event, and the status line settles it the next time it draws that
+space.
 
 **NFR-R6 — Agent cooperation is never load-bearing.** Nothing atelier shows
 depends on the agent choosing to call an atelier interface, except
@@ -286,8 +287,17 @@ to own the launch command. Every write to Claude's config honours
 lands in a file the agent never reads. Codex runs a hook only once the user has
 trusted it, so its status starts after a one-time review. Grok uses project
 hooks (`.grok/hooks/atelier.json`) and project MCP configuration; launch trusts
-the workspace. Subagent events never settle the main session. Grok honours
-`GROK_HOME`, and its ordinary tool permissions remain in force.
+the workspace. Grok honours `GROK_HOME`, and its ordinary tool permissions
+remain in force.
+
+**Subagent events never settle the main session.** Every agent's hooks read the
+event's payload: a subagent's tool calls — often in the background, after the
+turn has ended — may keep a working status fresh, but never take a space out
+of idle or blocked. **Status changes are serialised per space**, from reading
+the prior status to pushing the marker and badge: hooks are concurrent
+processes, and a late push would otherwise leave the bar on a status the record
+no longer holds, with nothing to correct it.
+
 Every agent launch carries all providers' config and history paths and pins them
 in the tmux session, so later popups and handoffs use the same accounts and history.
 

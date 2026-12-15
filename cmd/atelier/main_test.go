@@ -212,3 +212,18 @@ func TestRefreshBindingsMigratesGuidesOnUpgrade(t *testing.T) {
 		t.Errorf("retired space should not be touched by launch sync")
 	}
 }
+
+// The hook command is wired into the user's GLOBAL Claude settings, so it runs
+// for their own non-atelier sessions too. Without $ATELIER_SESSION it must do
+// nothing at all — not read stdin, and not write a status file.
+func TestHookIsGuarded(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("ATELIER_SESSION", "")
+	if err := hook("working"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "atelier", "agents")); !os.IsNotExist(err) {
+		t.Error("an unguarded hook wrote status for a non-atelier session")
+	}
+}

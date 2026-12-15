@@ -228,10 +228,11 @@ type atelierHook struct {
 }
 
 // needsYou is the Notification matcher: only the notification types where Claude
-// is stopped on a decision from you. Left unmatched, the idle reminder Claude
-// sends a minute after every finished turn would mark every idle agent blocked,
-// and the attention badge would count all of them.
-const needsYou = "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input"
+// — or one of its background agents or teammates — is stopped on a decision
+// from you. Left unmatched, the idle reminder Claude sends a minute after every
+// finished turn would mark every idle agent blocked, and the attention badge
+// would count all of them.
+const needsYou = "permission_prompt|worker_permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input"
 
 // atelierHooks maps each Claude lifecycle event to the status the guarded
 // `atelier hook` command records:
@@ -423,14 +424,60 @@ func writeConfig(path string, data []byte, defaultMode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// HandleHook is the body of the `atelier hook <status>` command. It is guarded:
-// with no $ATELIER_SESSION it does nothing (a non-atelier agent session).
-// Otherwise it records status as the session's runtime state. PR refresh is the
-// caller's concern, not this function's.
-func HandleHook(status string) error {
-	session := os.Getenv("ATELIER_SESSION")
-	if session == "" {
-		return nil
+// HookStatus is the status one of agent k's lifecycle events reports, given the
+// status recorded before it, or "" to leave that alone. arg is the hook's
+// argument: the status the event maps to, or "grok" for Grok's native events.
+// payload is the event's JSON input, where the agent sends one.
+func HookStatus(k Kind, arg string, payload []byte, prior core.AgentStatus) core.AgentStatus {
+	if arg == "grok" {
+		if k != Grok {
+			return ""
+		}
+		return core.AgentStatus(GrokHookStatus(payload, string(prior)))
 	}
-	return SetStatus(session, core.AgentStatus(status))
+	st := core.AgentStatus(arg)
+	if st != core.StatusWorking && st != core.StatusIdle && st != core.StatusBlocked {
+		return ""
+	}
+	switch k {
+	case Claude, Codex:
+		return nativeHookStatus(st, payload, prior)
+	case Antigravity:
+		// Its status line repaints all the time; only a change is an event.
+		if st != core.StatusWorking && st == prior {
+			return ""
+		}
+	}
+	return st
+}
+
+// nativeHookStatus refines the status a Claude or Codex event maps to by its
+// payload. A subagent's events (agent_id; the session is its parent's) run
+// beside the conversation — in the background, often after its turn has ended —
+// so they only keep a working status fresh: a background agent's tool call used
+// to clear a pending prompt's badge, or show a space waiting on you as working.
+// A subagent that needs you reaches the main session (Claude's Notification
+// carries no agent_id; Codex rejects a subagent's question). A question
+// (AskUserQuestion) blocks at once, not after the permission notification's
+// delay. Compaction restarts the session mid-turn: not a return to the prompt.
+func nativeHookStatus(st core.AgentStatus, payload []byte, prior core.AgentStatus) core.AgentStatus {
+	var h struct {
+		Event   string `json:"hook_event_name"`
+		AgentID string `json:"agent_id"`
+		Tool    string `json:"tool_name"`
+		Source  string `json:"source"`
+	}
+	_ = json.Unmarshal(payload, &h) // no payload: the event's own status
+	switch {
+	case h.AgentID != "":
+		if st == core.StatusWorking && prior == core.StatusWorking {
+			return st
+		}
+		return ""
+	case h.Event == "PreToolUse" && h.Tool == "AskUserQuestion":
+		return core.StatusBlocked
+	case h.Event == "SessionStart" && h.Source == "compact":
+		return ""
+	}
+	return st
 }

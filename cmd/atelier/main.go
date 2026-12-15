@@ -160,53 +160,44 @@ func insideOwnServer() bool {
 	return filepath.Base(sock) == core.LoadConfig().Socket
 }
 
-// hook records agent status and, when the status actually changes, pushes the
-// new marker to the workspace's status line (event-driven, never polled). PR
-// status is not refreshed here: the agent only registers PRs (via the MCP
-// tools); their status comes from the poll status job.
-func hook(status string) error {
+// hook records what one of the space's agent's lifecycle events says about its
+// status (agent.HookStatus), pushing the status line's marker and badge when it
+// changes (event-driven, never polled). It is guarded: with no $ATELIER_SESSION
+// — the user's own sessions run the same global hooks — it does nothing. PR
+// status is not refreshed here: it comes from the poll status job.
+func hook(arg string) error {
 	session := os.Getenv("ATELIER_SESSION")
-	// Read the prior status before interpreting native events or recording,
-	// so a delayed idle reminder cannot clear a failure's attention badge.
-	antigravity := os.Getenv("ATELIER_AGENT") == string(agent.Antigravity)
-	prior := ""
-	if session != "" {
-		if antigravity && status != string(core.StatusWorking) {
-			// An idle repaint counts only after the first real transition.
-			prior = string(agent.RecordedStatus(session))
-			if status == prior {
-				return nil
-			}
-		} else {
-			prior = string(agent.Status(session, true))
-		}
+	if session == "" {
+		return nil
 	}
-	if status == "grok" {
-		if session == "" || os.Getenv("ATELIER_AGENT") != status {
-			return nil
-		}
-		data, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
-		if err != nil {
-			return err
-		}
-		status = agent.GrokHookStatus(data, prior)
-		if status == "" {
-			return nil
-		}
-	}
-	if err := agent.HandleHook(status); err != nil {
+	return reportHook(session, agent.Of(os.Getenv("ATELIER_AGENT")), arg, hookInput())
+}
+
+// reportHook records an event's status. A turn ending (or cut off by a usage
+// limit) is when an agent's allowance moves: refresh it detached, so the hook
+// never holds up the agent.
+func reportHook(session string, k agent.Kind, arg string, payload []byte) error {
+	var st core.AgentStatus
+	if err := agent.Report(session, func(prior core.AgentStatus) core.AgentStatus {
+		st = agent.HookStatus(k, arg, payload, prior)
+		return st
+	}); err != nil {
 		return err
 	}
-	if session != "" && status != prior {
-		_ = tmux.SetStatusMarker(session, agent.StatusMarker(core.AgentStatus(status)))
-		agent.RefreshAttention() // recompute + push the blocked-count badge + redraw
-	}
-	// A turn ending (or cut off by a usage limit) is when an agent's allowance
-	// moves. Refresh it detached, so the hook never holds up the agent.
-	if session != "" && status != string(core.StatusWorking) && !antigravity {
-		detach("usage", "refresh", os.Getenv("ATELIER_AGENT"))
+	if st != "" && st != core.StatusWorking && k != agent.Antigravity {
+		detach("usage", "refresh", string(k))
 	}
 	return nil
+}
+
+// hookInput is the event's JSON, which agents pipe to their hooks. A hook run by
+// hand from a terminal has none, and must not wait for one.
+func hookInput() []byte {
+	if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
+	return data
 }
 
 // detach runs this binary with args in its own session, outliving the caller.
@@ -543,8 +534,8 @@ func createWorkspace(args []string) error {
 	if gitCfg := agent.GitConfigGlobal(); gitCfg != "" {
 		_ = tmux.SetSessionEnv(slug, "GIT_CONFIG_GLOBAL", gitCfg) // future windows too
 	}
-	_ = tmux.SetTitle(slug, w.Title)                                       // placeholder title on the status line
-	_ = tmux.SetStatusMarker(slug, agent.StatusMarker(core.StatusWorking)) // it's launching — show working at once
+	_ = tmux.SetTitle(slug, w.Title)              // placeholder title on the status line
+	_ = agent.SetStatus(slug, core.StatusWorking) // it's launching — show working at once
 
 	outer := flagVal(args, "--outer")
 	if hasFlag(args, "--switch") {

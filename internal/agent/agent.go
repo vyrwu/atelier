@@ -195,18 +195,88 @@ func statusFile(session string) string {
 	return filepath.Join(core.CacheDir(), "agents", session)
 }
 
-// SetStatus records st as session's current runtime status, creating the
-// agents directory if needed. The file body is "<status>\n<unix-ts>".
+// Report records the status next derives from the one session last recorded
+// ("" leaves it), and pushes the status line's marker and the attention badge
+// when it changes. Reports are serialised per session, from reading the prior
+// status to the push: hooks run as concurrent processes — parallel tools,
+// background subagents — and unserialised, a late push could leave the bar on a
+// status the file no longer holds, with nothing to correct it until the next
+// change. A stale working status (see workingStaleAfter) reaches next as idle,
+// and is recorded as idle even when next leaves it.
+func Report(session string, next func(prior core.AgentStatus) core.AgentStatus) error {
+	return report(session, next, func(before, after core.AgentStatus) {
+		if after != before {
+			pushStatus(session, after)
+		}
+	})
+}
+
+// SetStatus records st as session's status (see Report).
 func SetStatus(session string, st core.AgentStatus) error {
+	return Report(session, func(core.AgentStatus) core.AgentStatus { return st })
+}
+
+// Acknowledge is entering session: a blocked status becomes idle, so the badge
+// stops counting a space you have come to see until its agent asks again. The
+// marker is pushed either way, so the bar is right on landing.
+func Acknowledge(session string) {
+	_ = report(session, func(prior core.AgentStatus) core.AgentStatus {
+		if prior == core.StatusBlocked {
+			return core.StatusIdle
+		}
+		return ""
+	}, func(_, after core.AgentStatus) { pushStatus(session, after) })
+}
+
+// Settle records session's stale working status as idle, for a turn that ended
+// without its Stop event — interrupted, or killed. The overlay already reads it
+// as idle; this corrects the status line, whose marker only changes on a push.
+func Settle(session string) {
+	if !core.ValidSpaceName(session) {
+		return
+	}
+	if st, at := readStatus(session); stale(st, at) {
+		_ = Report(session, func(core.AgentStatus) core.AgentStatus { return "" })
+	}
+}
+
+// report is Report with the push left to show, which runs under the lock with
+// the status recorded before and after.
+func report(session string, next func(prior core.AgentStatus) core.AgentStatus, show func(before, after core.AgentStatus)) error {
 	if !core.ValidSpaceName(session) {
 		return fmt.Errorf("invalid session name %q", session)
 	}
 	path := statusFile(session)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	unlock, err := core.LockFile(path)
+	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("%s\n%d\n", st, time.Now().Unix())
-	return os.WriteFile(path, []byte(body), 0o600)
+	defer unlock()
+	recorded, at := readStatus(session)
+	prior := recorded
+	if stale(recorded, at) {
+		prior = core.StatusIdle
+	}
+	st := next(prior)
+	if st == "" && prior != recorded {
+		st = prior
+	}
+	if st != "" {
+		body := fmt.Sprintf("%s\n%d\n", st, time.Now().Unix())
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			return err
+		}
+	} else {
+		st = recorded
+	}
+	show(recorded, st)
+	return nil
+}
+
+// pushStatus shows st as session's marker and recounts the attention badge.
+func pushStatus(session string, st core.AgentStatus) {
+	_ = tmux.SetStatusMarker(session, StatusMarker(st))
+	RefreshAttention()
 }
 
 // LastEvent is when session's agent last reported anything — the status file's
@@ -248,19 +318,15 @@ func Status(session string, live bool) core.AgentStatus {
 		return core.StatusGone
 	}
 	st, ts := readStatus(session)
-	if st == "" {
-		return core.StatusIdle
-	}
-	if st == core.StatusWorking && !ts.IsZero() && time.Since(ts) > workingStaleAfter {
+	if st == "" || stale(st, ts) {
 		return core.StatusIdle
 	}
 	return st
 }
 
-// RecordedStatus returns the last reported state before display defaults and stale decay.
-func RecordedStatus(session string) core.AgentStatus {
-	st, _ := readStatus(session)
-	return st
+// stale reports a working status recorded longer ago than workingStaleAfter.
+func stale(st core.AgentStatus, at time.Time) bool {
+	return st == core.StatusWorking && !at.IsZero() && time.Since(at) > workingStaleAfter
 }
 
 // readStatus parses a session's status file ("<status>\n<unix-ts>"). It returns

@@ -101,7 +101,8 @@ Press `M-n`, describe a task, and press `Enter` (`Tab` cycles through agents).
 `M-s` lists your spaces. `M-` means `Alt` (`Option` on a Mac).
 
 Using Codex? Its first launch asks you to review new hooks: trust atelier's (the
-ones running `atelier hook`). Until you do, Codex spaces show no status.
+ones running `atelier hook`). Until you do, Codex spaces show no status. An
+upgrade that adds one (such as `Interrupt`) asks again for that one.
 
 For Grok, install [Grok Build](https://docs.x.ai/build/overview) and run `grok login`
 with your subscription account. Atelier reuses its login and selected model;
@@ -262,7 +263,9 @@ tmux -L atelier               atelier's own server; your tmux is untouched
 ```
 
 - **Status** comes from agent hooks or, for Antigravity, a session-only status-line
-  command that also runs your existing status line.
+  command that also runs your existing status line. A subagent's work never
+  takes a space out of idle or blocked, so the badge counts only what waits
+  on you.
 - **Swapping** saves the outgoing agent's conversation to `.atelier/handoff/`
   in the space. The incoming agent starts at once with it, resuming its own
   earlier conversation there if it had one. Grok reads its native session updates. Antigravity records

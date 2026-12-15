@@ -65,10 +65,10 @@ func captureStatusLine(args []string) error {
 	}
 	original := arg(args, 1)
 	if args[0] == "antigravity" {
-		if os.Getenv("ATELIER_SESSION") != "" && os.Getenv("ATELIER_AGENT") == args[0] {
+		if session := os.Getenv("ATELIER_SESSION"); session != "" && os.Getenv("ATELIER_AGENT") == args[0] {
 			status, _ := agent.CaptureAntigravity(data, arg(args, 1), time.Now())
 			if status != "" {
-				_ = hook(status)
+				_ = reportHook(session, agent.Antigravity, status, nil)
 			}
 		}
 		original = arg(args, 2)

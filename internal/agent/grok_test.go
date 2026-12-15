@@ -88,17 +88,32 @@ func TestGrokHookStatus(t *testing.T) {
 		{`{"hookEventName":"stop_cancelled"}`, "idle"},
 		{`{"hook_event_name":"PreToolUse","tool_name":"ask_user_question"}`, "blocked"},
 		{`{"hookEventName":"UserPromptSubmit"}`, "working"},
-		{`{"hookEventName":"PreToolUse","toolName":"ask_user"}`, "blocked"},
+		{`{"hookEventName":"PreToolUse","toolName":"AskQuestion"}`, "blocked"},
 		{`{"hookEventName":"Notification","notificationType":"permission_prompt"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"elicitation_dialog"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"task_complete"}`, ""},
 		{`{"hookEventName":"Notification","notificationType":"idle_prompt"}`, "idle"},
 		{`{"hookEventName":"StopFailure"}`, "blocked"},
 		{`{"hookEventName":"StopCancelled"}`, "idle"},
 		{`{"hookEventName":"StopFailure","subagentType":"explore"}`, ""},
+		{`{"hookEventName":"post_tool_use","subagentType":"explore"}`, ""},
+		{`{"hookEventName":"notification","notificationType":"permission_prompt","subagentType":"explore"}`, "blocked"},
 		{`{"hook_event_name":"unknown"}`, ""},
 		{`{broken`, ""},
 	} {
 		if got := GrokHookStatus([]byte(tc.data), ""); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.data, got, tc.want)
+		}
+	}
+}
+
+// A subagent keeps a working parent fresh, but its tool calls cannot bring a
+// finished or blocked one back to working.
+func TestGrokSubagentOnlyKeepsWorkingFresh(t *testing.T) {
+	tool := []byte(`{"hookEventName":"post_tool_use","subagentType":"explore"}`)
+	for prior, want := range map[string]string{"working": "working", "idle": "", "blocked": ""} {
+		if got := GrokHookStatus(tool, prior); got != want {
+			t.Errorf("subagent tool after %s = %q, want %q", prior, got, want)
 		}
 	}
 }

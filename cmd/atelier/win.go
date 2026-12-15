@@ -229,8 +229,6 @@ func winAdmin(verb string, args []string) error {
 // the next agent spoke.
 func settle(session string) {
 	_ = agent.SetStatus(session, core.StatusIdle)
-	_ = tmux.SetStatusMarker(session, agent.StatusMarker(core.StatusIdle))
-	agent.RefreshAttention()
 }
 
 // spaceFor is the space a win verb acts on: the one named, else the one the

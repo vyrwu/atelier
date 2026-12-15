@@ -19,6 +19,7 @@ func TestCodexHooksMapping(t *testing.T) {
 		"PreToolUse":       {status: "blocked", matcher: "request_user_input"},
 		"PostToolUse":      {status: "working"},
 		"Stop":             {status: "idle"},
+		"Interrupt":        {status: "idle"}, // Esc ends a turn without Stop
 	}
 	got := codexHooks()
 	if len(got) != len(want) {
