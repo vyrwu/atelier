@@ -88,7 +88,7 @@ holds the same lock, and purge keeps running sessions unless explicitly forced.
 Incomplete directory scans and unrecognized files outside verified worktrees
 count as unsaved. Untouched is
 derived, not stored: the latest of created, swapped, retired, and the agent's
-status file's mtime (updated by hooks and restoration). `atelier gc` reconciles
+status file's mtime (updated as agents report, and by restoration). `atelier gc` reconciles
 state with disk (NFR-R2): a record whose
 directory is gone is dropped; a space directory with no record — one atelier
 made, linking the central guide — is recovered into Trash, or kept active when

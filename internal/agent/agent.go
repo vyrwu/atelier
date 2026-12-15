@@ -305,8 +305,8 @@ func pushStatus(session string, st core.AgentStatus) {
 	RefreshAttention()
 }
 
-// LastEvent is when session's agent last reported anything — the status file's
-// mtime, which every hook rewrites — or zero if it never has.
+// LastEvent is when session's agent last reported a status — the status file's
+// mtime, rewritten whenever one is recorded — or zero if it never has.
 func LastEvent(session string) time.Time {
 	fi, err := os.Stat(statusFile(session))
 	if err != nil {
@@ -410,9 +410,18 @@ func BlockedCount(liveSessions []string) int {
 // clears. Called from every status change and session mutation. Recounts take
 // turns: without that, one counting before another space's change lands could
 // set its stale count after the other's, and the badge would miss that space.
+// The wait is bounded, so a wedged tmux holding one recount cannot queue every
+// space's hooks behind it (NFR-R7).
 func RefreshAttention() {
-	if unlock, err := core.LockFile(filepath.Join(core.CacheDir(), "locks", "attention.lock")); err == nil {
-		defer unlock()
+	path := filepath.Join(core.CacheDir(), "locks", "attention.lock")
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
+		unlock, ok, err := core.TryLockFile(path)
+		if ok {
+			defer unlock()
+		}
+		if ok || err != nil || time.Now().After(deadline) {
+			break
+		}
 	}
 	marker := ""
 	if n := BlockedCount(tmux.ListSessions()); n > 0 {
