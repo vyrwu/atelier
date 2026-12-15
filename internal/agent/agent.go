@@ -410,25 +410,32 @@ func BlockedCount(liveSessions []string) int {
 // clears. Called from every status change and session mutation. Recounts take
 // turns: without that, one counting before another space's change lands could
 // set its stale count after the other's, and the badge would miss that space.
-// The wait is bounded, so a wedged tmux holding one recount cannot queue every
-// space's hooks behind it (NFR-R7).
 func RefreshAttention() {
-	path := filepath.Join(core.CacheDir(), "locks", "attention.lock")
-	for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
-		unlock, ok, err := core.TryLockFile(path)
-		if ok {
-			defer unlock()
-		}
-		if ok || err != nil || time.Now().After(deadline) {
-			break
-		}
+	unlock := lockAttention()
+	if unlock == nil {
+		return
 	}
 	marker := ""
 	if n := BlockedCount(tmux.ListSessions()); n > 0 {
 		marker = fmt.Sprintf("#[fg=colour173,bold]● %d#[nobold,fg=colour252]", n)
 	}
 	_ = tmux.SetGlobal("@atelier_attention", marker)
+	unlock()
 	_ = tmux.RefreshStatus()
+}
+
+// Only one caller waits behind a slow recount. It holds the queue lock until
+// it can publish, so any caller that finds the queue taken knows its change
+// will be counted by a recount that hasn't started reading yet.
+func lockAttention() func() {
+	dir := filepath.Join(core.CacheDir(), "locks")
+	leave, ok, _ := core.TryLockFile(filepath.Join(dir, "attention-queue.lock"))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	unlock, _ := core.LockFile(filepath.Join(dir, "attention.lock"))
+	return unlock
 }
 
 // shellQuote wraps s in single quotes, escaping embedded single quotes, so it

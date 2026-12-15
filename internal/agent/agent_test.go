@@ -235,6 +235,42 @@ func TestBlockedCount(t *testing.T) {
 	}
 }
 
+func TestSlowAttentionRecountQueuesOneFreshCount(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	finish := lockAttention()
+	if finish == nil {
+		t.Fatal("could not start the first recount")
+	}
+	// Hold the first count before publication while two more changes arrive.
+	counts := make(chan int, 2)
+	var wg sync.WaitGroup
+	for _, session := range []string{"a", "b"} {
+		writeStatus(t, session, "blocked\n")
+		wg.Go(func() {
+			unlock := lockAttention()
+			if unlock == nil {
+				counts <- -1
+				return
+			}
+			defer unlock()
+			counts <- BlockedCount([]string{"a", "b"})
+		})
+	}
+	select {
+	case got := <-counts:
+		if got != -1 {
+			t.Errorf("a second recount published %d before the first finished", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("both callers waited behind the slow recount")
+	}
+	finish()
+	wg.Wait()
+	if got := <-counts; got != 2 {
+		t.Errorf("queued recount saw %d blocked spaces, want 2", got)
+	}
+}
+
 // Only blocked draws attention; gone shows no marker at all (a dead space must
 // not paint the status bar).
 func TestStatusMarker(t *testing.T) {
