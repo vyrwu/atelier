@@ -228,10 +228,11 @@ type atelierHook struct {
 }
 
 // needsYou is the Notification matcher: only the notification types where Claude
-// is stopped on a decision from you. Left unmatched, the idle reminder Claude
-// sends a minute after every finished turn would mark every idle agent blocked,
-// and the attention badge would count all of them.
-const needsYou = "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input"
+// — or one of its background agents or teammates — is stopped on a decision
+// from you. Left unmatched, the idle reminder Claude sends a minute after every
+// finished turn would mark every idle agent blocked, and the attention badge
+// would count all of them.
+const needsYou = "permission_prompt|worker_permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input"
 
 // atelierHooks maps each Claude lifecycle event to the status the guarded
 // `atelier hook` command records:
@@ -239,8 +240,8 @@ const needsYou = "permission_prompt|elicitation_dialog|elicitation_url_dialog|ag
 //   - PreToolUse / PostToolUse         → working (a tool is in flight; also keeps
 //     the status timestamp fresh through a long turn so it isn't decayed to idle)
 //   - SessionStart                     → idle    (Claude is at its prompt — it
-//     fires on startup, and also on --continue, /clear and compaction, none of
-//     which is work under way; the first prompt or tool flips it to working)
+//     fires on startup, and also on --continue, /clear and compaction; after
+//     a compaction mid-turn, the next tool flips it back to working)
 //   - Notification, when Claude needs you → blocked
 //   - Stop                             → idle    (the turn finished)
 //   - StopFailure                      → blocked (an API error ended the turn —
@@ -423,14 +424,63 @@ func writeConfig(path string, data []byte, defaultMode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// HandleHook is the body of the `atelier hook <status>` command. It is guarded:
-// with no $ATELIER_SESSION it does nothing (a non-atelier agent session).
-// Otherwise it records status as the session's runtime state. PR refresh is the
-// caller's concern, not this function's.
-func HandleHook(status string) error {
-	session := os.Getenv("ATELIER_SESSION")
-	if session == "" {
-		return nil
+// HookStatus is the status one of agent k's lifecycle events reports, given the
+// status recorded before it, or "" to leave that alone. arg is the hook's
+// argument: the status the event maps to, or "grok" for Grok's native events.
+// payload is the event's JSON input, where the agent sends one.
+func HookStatus(k Kind, arg string, payload []byte, prior core.AgentStatus) core.AgentStatus {
+	if arg == "grok" {
+		if k != Grok {
+			return ""
+		}
+		return core.AgentStatus(GrokHookStatus(payload, string(prior)))
 	}
-	return SetStatus(session, core.AgentStatus(status))
+	st := core.AgentStatus(arg)
+	if st != core.StatusWorking && st != core.StatusIdle && st != core.StatusBlocked {
+		return ""
+	}
+	switch k {
+	case Claude, Codex:
+		return nativeHookStatus(st, payload, prior)
+	case Antigravity:
+		// Its status line repaints all the time; only a change is an event.
+		if st != core.StatusWorking && st == prior {
+			return ""
+		}
+	}
+	return st
+}
+
+// nativeHookStatus refines the status a Claude or Codex event maps to by its
+// payload. A subagent's events (agent_id; the session is its parent's) report
+// work, but never clear blocked: a background agent's tool call used to wipe
+// the badge of a question or prompt still waiting on you. Its other events say
+// nothing about the conversation (a Codex subagent's question is rejected), and
+// one that needs you reaches the main session (Claude's Notification carries no
+// agent_id). The cost: a subagent's prompt, once answered, stays blocked until
+// the conversation moves on or you enter the space. A question
+// (AskUserQuestion) blocks at once, not after the permission notification's
+// delay.
+func nativeHookStatus(st core.AgentStatus, payload []byte, prior core.AgentStatus) core.AgentStatus {
+	var h struct {
+		Event   string `json:"hook_event_name"`
+		AgentID string `json:"agent_id"`
+		Tool    string `json:"tool_name"`
+	}
+	// Without a payload (a hook run by hand) the event's own status stands. One
+	// that does not parse (cut at hookInput's limit) could be a subagent's, so
+	// it cannot report work over a prompt.
+	if len(payload) > 0 && json.Unmarshal(payload, &h) != nil && st == core.StatusWorking {
+		return ""
+	}
+	switch {
+	case h.AgentID != "":
+		if st == core.StatusWorking && prior != core.StatusBlocked {
+			return st
+		}
+		return ""
+	case h.Event == "PreToolUse" && h.Tool == "AskUserQuestion":
+		return core.StatusBlocked
+	}
+	return st
 }

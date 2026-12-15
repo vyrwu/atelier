@@ -27,6 +27,9 @@ func codexHome() string {
 //     unmatched PreToolUse: it would race the blocked one on the same call.
 //   - No PermissionRequest: atelier runs Codex with approvals off, so it never
 //     fires, and every hook is one more for you to review and trust.
+//   - Stop does not fire on an interrupted turn; Interrupt does, and it is
+//     idle — above all after Esc on a question, which would otherwise stay
+//     blocked.
 //   - Nothing fires when a turn ends in an error — a usage limit included — so
 //     a Codex space that hits one reads working until that decays (NFR-R5).
 func codexHooks() map[string]atelierHook {
@@ -36,6 +39,7 @@ func codexHooks() map[string]atelierHook {
 		"PreToolUse":       {status: "blocked", matcher: "request_user_input"},
 		"PostToolUse":      {status: "working"},
 		"Stop":             {status: "idle"},
+		"Interrupt":        {status: "idle"},
 	}
 }
 

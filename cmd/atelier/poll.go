@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	"github.com/vyrwu/atelier/internal/agent"
 	"github.com/vyrwu/atelier/internal/core"
 	"github.com/vyrwu/atelier/internal/forge"
 	"github.com/vyrwu/atelier/internal/git"
@@ -23,8 +24,10 @@ const (
 // tmux runs it per attached client on every status redraw, so sweeps take turns
 // under core.LockPRs, and the state is read under it: a client waiting on
 // another's sweep sees what it wrote and sweeps only its own focused space.
-// Detached, nothing runs.
+// Detached, nothing runs. It also settles the session's agent status if a turn
+// ended without its Stop event, as only a push changes the marker it draws.
 func poll(args []string) error {
+	agent.Settle(arg(args, 0))
 	unlock, err := core.LockPRs()
 	if err != nil {
 		return err

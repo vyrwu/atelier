@@ -10,6 +10,7 @@ package agent
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -195,22 +196,117 @@ func statusFile(session string) string {
 	return filepath.Join(core.CacheDir(), "agents", session)
 }
 
-// SetStatus records st as session's current runtime status, creating the
-// agents directory if needed. The file body is "<status>\n<unix-ts>".
+// Report records the status next derives from the one session last recorded
+// ("" leaves it), and pushes the status line's marker and the attention badge
+// when it changes. Reports are serialised per session, from reading the prior
+// status to the push: hooks run as concurrent processes — parallel tools,
+// background subagents — and unserialised, a late push could leave the bar on a
+// status the file no longer holds, with nothing to correct it until the next
+// change. A stale working status (see workingStaleAfter) reaches next as idle,
+// and is recorded as idle even when next leaves it.
+func Report(session string, next func(prior core.AgentStatus) core.AgentStatus) error {
+	return report(session, next, func(before, after core.AgentStatus) {
+		if after != before {
+			pushStatus(session, after)
+		}
+	})
+}
+
+// SetStatus records st as session's status (see Report).
 func SetStatus(session string, st core.AgentStatus) error {
+	return Report(session, func(core.AgentStatus) core.AgentStatus { return st })
+}
+
+// RecordStatus records st without showing it, for a space whose session is not
+// running: there is no marker to push, and entering the space pushes one.
+func RecordStatus(session string, st core.AgentStatus) error {
+	return report(session, func(core.AgentStatus) core.AgentStatus { return st }, func(_, _ core.AgentStatus) {})
+}
+
+// Acknowledge is entering session: a blocked status becomes idle, so the badge
+// stops counting a space you have come to see until its agent asks again. The
+// marker is pushed either way, so the bar is right on landing.
+func Acknowledge(session string) {
+	_ = report(session, func(prior core.AgentStatus) core.AgentStatus {
+		if prior == core.StatusBlocked {
+			return core.StatusIdle
+		}
+		return ""
+	}, func(_, after core.AgentStatus) { pushStatus(session, after) })
+}
+
+// Settle records session's stale working status as idle, for a turn that ended
+// without its Stop event — interrupted, or killed. The overlay already reads it
+// as idle; this corrects the status line, whose marker only changes on a push.
+func Settle(session string) {
+	if !core.ValidSpaceName(session) {
+		return
+	}
+	if st, at := readStatus(session); stale(st, at) {
+		_ = Report(session, func(core.AgentStatus) core.AgentStatus { return "" })
+	}
+}
+
+// report is Report with the push left to show, which runs under the lock with
+// the status recorded before and after.
+func report(session string, next func(prior core.AgentStatus) core.AgentStatus, show func(before, after core.AgentStatus)) error {
 	if !core.ValidSpaceName(session) {
 		return fmt.Errorf("invalid session name %q", session)
 	}
+	// The lock is its own file: gc removes status files, and must never unlink
+	// a lock another opener may hold.
+	unlock, err := core.LockFile(filepath.Join(core.CacheDir(), "locks", "status-"+session+".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	path := statusFile(session)
+	recorded, at := readStatus(session)
+	prior := recorded
+	if stale(recorded, at) {
+		prior = core.StatusIdle
+	}
+	st := next(prior)
+	if st == "" && prior != recorded {
+		st = prior
+	}
+	if st != "" {
+		if err := saveStatus(path, st); err != nil {
+			return err
+		}
+	} else {
+		st = recorded
+	}
+	show(recorded, st)
+	return nil
+}
+
+// saveStatus replaces the status file atomically: the badge's recount reads
+// every space's file without its lock, and must never see one half-written.
+func saveStatus(path string, st core.AgentStatus) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	body := fmt.Sprintf("%s\n%d\n", st, time.Now().Unix())
-	return os.WriteFile(path, []byte(body), 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // no-op once renamed
+	_, err = fmt.Fprintf(tmp, "%s\n%d\n", st, time.Now().Unix())
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
-// LastEvent is when session's agent last reported anything — the status file's
-// mtime, which every hook rewrites — or zero if it never has.
+// pushStatus shows st as session's marker and recounts the attention badge.
+func pushStatus(session string, st core.AgentStatus) {
+	_ = tmux.SetStatusMarker(session, StatusMarker(st))
+	RefreshAttention()
+}
+
+// LastEvent is when session's agent last reported a status — the status file's
+// mtime, rewritten whenever one is recorded — or zero if it never has.
 func LastEvent(session string) time.Time {
 	fi, err := os.Stat(statusFile(session))
 	if err != nil {
@@ -248,19 +344,15 @@ func Status(session string, live bool) core.AgentStatus {
 		return core.StatusGone
 	}
 	st, ts := readStatus(session)
-	if st == "" {
-		return core.StatusIdle
-	}
-	if st == core.StatusWorking && !ts.IsZero() && time.Since(ts) > workingStaleAfter {
+	if st == "" || stale(st, ts) {
 		return core.StatusIdle
 	}
 	return st
 }
 
-// RecordedStatus returns the last reported state before display defaults and stale decay.
-func RecordedStatus(session string) core.AgentStatus {
-	st, _ := readStatus(session)
-	return st
+// stale reports a working status recorded longer ago than workingStaleAfter.
+func stale(st core.AgentStatus, at time.Time) bool {
+	return st == core.StatusWorking && !at.IsZero() && time.Since(at) > workingStaleAfter
 }
 
 // readStatus parses a session's status file ("<status>\n<unix-ts>"). It returns
@@ -315,14 +407,35 @@ func BlockedCount(liveSessions []string) int {
 // RefreshAttention recomputes the blocked-workspace count and pushes it into the
 // status line's @atelier_attention option, then forces a redraw — so the badge
 // is event-driven (no polling) and updates the instant a workspace blocks or
-// clears. Called from every status change and session mutation.
+// clears. Called from every status change and session mutation. Recounts take
+// turns: without that, one counting before another space's change lands could
+// set its stale count after the other's, and the badge would miss that space.
 func RefreshAttention() {
+	unlock := lockAttention()
+	if unlock == nil {
+		return
+	}
 	marker := ""
 	if n := BlockedCount(tmux.ListSessions()); n > 0 {
 		marker = fmt.Sprintf("#[fg=colour173,bold]● %d#[nobold,fg=colour252]", n)
 	}
 	_ = tmux.SetGlobal("@atelier_attention", marker)
+	unlock()
 	_ = tmux.RefreshStatus()
+}
+
+// Only one caller waits behind a slow recount. It holds the queue lock until
+// it can publish, so any caller that finds the queue taken knows its change
+// will be counted by a recount that hasn't started reading yet.
+func lockAttention() func() {
+	dir := filepath.Join(core.CacheDir(), "locks")
+	leave, ok, _ := core.TryLockFile(filepath.Join(dir, "attention-queue.lock"))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	unlock, _ := core.LockFile(filepath.Join(dir, "attention.lock"))
+	return unlock
 }
 
 // shellQuote wraps s in single quotes, escaping embedded single quotes, so it

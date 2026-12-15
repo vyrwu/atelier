@@ -88,7 +88,7 @@ holds the same lock, and purge keeps running sessions unless explicitly forced.
 Incomplete directory scans and unrecognized files outside verified worktrees
 count as unsaved. Untouched is
 derived, not stored: the latest of created, swapped, retired, and the agent's
-status file's mtime (updated by hooks and restoration). `atelier gc` reconciles
+status file's mtime (updated as agents report, and by restoration). `atelier gc` reconciles
 state with disk (NFR-R2): a record whose
 directory is gone is dropped; a space directory with no record — one atelier
 made, linking the central guide — is recovered into Trash, or kept active when
@@ -180,7 +180,8 @@ atomically; a crash mid-write leaves the previous state intact.
 **NFR-R5 — Stale status is detected.** An agent whose process died shows as
 **gone**, not its last status. A **working** status with no fresh signal for 20
 minutes (a turn that died without its stop event) reads as **idle** until the
-next tool event.
+next tool event, and the status line settles it the next time it draws that
+space.
 
 **NFR-R6 — Agent cooperation is never load-bearing.** Nothing atelier shows
 depends on the agent choosing to call an atelier interface, except
@@ -270,7 +271,7 @@ them.
 |---|---|---|---|
 | **Worktrees** | **Derive** — walk the workspace directory | **Constrain** — the agent's cwd is the workspace root, and `create_worktree` places worktrees where derivation sees them, off the freshly fetched default branch | — |
 | **Pull requests** | **Derive** — one GraphQL query for the whole workspace: each worktree branch, and each registered PR by number | **Constrain** — `create_pr` rebases onto the latest default branch and opens a draft from a worktree branch | **Register** — `register_pr`, for PRs with no local worktree |
-| **Agent status** | **Intercept** — prompt-submit and tool-use (working), session-start and stop (idle), and the notifications that need you (blocked) | Environment variables identify the workspace | **Derive** — liveness marks dead sessions **gone**; a stale **working** decays to **idle** (NFR-R5) |
+| **Agent status** | **Intercept** — prompt-submit and tool-use (working), session-start, stop, and interrupt (idle), and questions and the notifications that need you (blocked) | Environment variables identify the workspace | **Derive** — liveness marks dead sessions **gone**; a stale **working** decays to **idle** (NFR-R5) |
 
 Agent status is the one case where derivation genuinely fails: a running agent
 looks the same whether it is thinking or waiting for you. That state is semantic
@@ -286,8 +287,17 @@ to own the launch command. Every write to Claude's config honours
 lands in a file the agent never reads. Codex runs a hook only once the user has
 trusted it, so its status starts after a one-time review. Grok uses project
 hooks (`.grok/hooks/atelier.json`) and project MCP configuration; launch trusts
-the workspace. Subagent events never settle the main session. Grok honours
-`GROK_HOME`, and its ordinary tool permissions remain in force.
+the workspace. Grok honours `GROK_HOME`, and its ordinary tool permissions
+remain in force.
+
+**Subagent events never settle the main session.** Claude's, Codex's, and Grok's
+hooks read the event's payload: a subagent's tool calls — often in the background, after the
+turn has ended — report work, but never clear blocked, so a background agent
+cannot hide a question or prompt that waits on you. **Status changes are serialised per space**, from reading
+the prior status to pushing the marker and badge: hooks are concurrent
+processes, and a late push would otherwise leave the bar on a status the record
+no longer holds, with nothing to correct it.
+
 Every agent launch carries all providers' config and history paths and pins them
 in the tmux session, so later popups and handoffs use the same accounts and history.
 
@@ -309,7 +319,8 @@ asked only while a session's last report carried a signed-in account, since a si
 CLI waits on a sign-in URL, and a failed fetch waits 15 minutes before it is
 tried again. Readings are shown without a
 staleness mark; a window that cannot be read renders unknown. A pending tool
-confirmation marks the space blocked.
+confirmation or question (its `tool_use` phase) or artifact review marks the
+space blocked.
 
 ### 4.3 Interfaces
 

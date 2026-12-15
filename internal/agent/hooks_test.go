@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vyrwu/atelier/internal/core"
 )
 
 // The status the overlay shows is only ever as right as this map. #91 in v0 was
@@ -38,7 +40,7 @@ func TestAtelierHooksMapping(t *testing.T) {
 // turn; unmatched, that turned every idle agent blocked and lit the badge.
 func TestNotificationMatchesOnlyWhatNeedsYou(t *testing.T) {
 	m := atelierHooks()["Notification"].matcher
-	for _, want := range []string{"permission_prompt", "elicitation_dialog", "agent_needs_input"} {
+	for _, want := range []string{"permission_prompt", "worker_permission_prompt", "elicitation_dialog", "agent_needs_input"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("matcher %q misses %q", m, want)
 		}
@@ -50,6 +52,80 @@ func TestNotificationMatchesOnlyWhatNeedsYou(t *testing.T) {
 		if event != "Notification" && h.matcher != "" {
 			t.Errorf("%s has a matcher %q; only Notification should", event, h.matcher)
 		}
+	}
+}
+
+// What a Claude or Codex event reports depends on who sent it. A subagent's
+// events — in the background, often after the turn has ended — report work but
+// never clear blocked: they used to wipe the badge of a question or prompt that
+// was still waiting on you.
+func TestNativeHookStatus(t *testing.T) {
+	const (
+		w, i, b = core.StatusWorking, core.StatusIdle, core.StatusBlocked
+	)
+	sub := `{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash"}`
+	cases := []struct {
+		name    string
+		arg     string
+		payload string
+		prior   core.AgentStatus
+		want    core.AgentStatus
+	}{
+		{"main tool", "working", `{"hook_event_name":"PostToolUse","tool_name":"Bash"}`, b, w},
+		{"main stop", "idle", `{"hook_event_name":"Stop"}`, w, i},
+		{"no payload", "working", ``, i, w},
+		{"subagent keeps working fresh", "working", sub, w, w},
+		{"background work after the turn", "working", sub, i, w},
+		{"subagent beside a prompt", "working", sub, b, ""},
+		{"subagent before any report", "working", sub, "", w},
+		{"notification", "blocked", `{"hook_event_name":"Notification","notification_type":"worker_permission_prompt"}`, w, b},
+		{"question", "working", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}`, w, b},
+		{"answered", "working", `{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}`, b, w},
+		{"resume", "idle", `{"hook_event_name":"SessionStart","source":"resume"}`, w, i},
+		{"unknown status", "busy", ``, i, ""},
+		// Cut at the read limit, it could be a subagent's: no work over a prompt.
+		{"truncated tool", "working", `{"hook_event_name":"PostToolUse","agent_id":"a1","tool_respo`, b, ""},
+		{"truncated stop", "idle", `{"hook_event_name":"Stop","last_assistant_mess`, w, i},
+	}
+	for _, k := range []Kind{Claude, Codex} {
+		for _, c := range cases {
+			if got := HookStatus(k, c.arg, []byte(c.payload), c.prior); got != c.want {
+				t.Errorf("%s %s: %q after %q = %q, want %q", k, c.name, c.arg, c.prior, got, c.want)
+			}
+		}
+	}
+	// A Codex subagent's question is rejected (no PostToolUse follows): it must
+	// not leave the space blocked.
+	q := []byte(`{"hook_event_name":"PreToolUse","tool_name":"request_user_input","agent_id":"t2"}`)
+	if got := HookStatus(Codex, "blocked", q, core.StatusWorking); got != "" {
+		t.Errorf("codex subagent question = %q, want none", got)
+	}
+	// Nor may a subagent settle the conversation.
+	stop := []byte(`{"hook_event_name":"SessionStart","agent_id":"t2"}`)
+	if got := HookStatus(Codex, "idle", stop, core.StatusWorking); got != "" {
+		t.Errorf("codex subagent idle = %q, want none", got)
+	}
+}
+
+func TestHookStatusPerAgent(t *testing.T) {
+	// Antigravity's status line repaints constantly: an unchanged idle or
+	// blocked is no event, while working always refreshes its timestamp.
+	if got := HookStatus(Antigravity, "idle", nil, core.StatusIdle); got != "" {
+		t.Errorf("antigravity idle repaint = %q, want none", got)
+	}
+	if got := HookStatus(Antigravity, "working", nil, core.StatusWorking); got != core.StatusWorking {
+		t.Errorf("antigravity working repaint = %q, want working", got)
+	}
+	if got := HookStatus(Codex, "blocked", nil, core.StatusWorking); got != core.StatusBlocked {
+		t.Errorf("codex blocked = %q", got)
+	}
+	// Grok's native events are read only from Grok.
+	stop := []byte(`{"hook_event_name":"stop"}`)
+	if got := HookStatus(Claude, "grok", stop, core.StatusWorking); got != "" {
+		t.Errorf("grok event under claude = %q, want none", got)
+	}
+	if got := HookStatus(Grok, "grok", stop, core.StatusWorking); got != core.StatusIdle {
+		t.Errorf("grok stop = %q, want idle", got)
 	}
 }
 

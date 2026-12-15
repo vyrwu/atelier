@@ -171,7 +171,7 @@ func TestAntigravityCaptureAndResume(t *testing.T) {
 		}
 		return status
 	}
-	for state, want := range map[string]string{"idle": "idle", "working": "working", "tool_use": "working", "reviewing": "blocked", "error": "blocked", "authenticating": "blocked", "initializing": "working", "future": ""} {
+	for state, want := range map[string]string{"idle": "idle", "working": "working", "tool_use": "blocked", "reviewing": "blocked", "error": "blocked", "authenticating": "blocked", "initializing": "", "future": ""} {
 		payload["agent_state"] = state
 		if got := capture(); got != want {
 			t.Errorf("state %s = %s, want %s", state, got, want)

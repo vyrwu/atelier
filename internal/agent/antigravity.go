@@ -437,6 +437,11 @@ func antigravitySpent(remaining float64) float64 {
 	return math.Round((1-remaining)*1e6) / 1e4
 }
 
+// status maps the TUI's phase. tool_use is not a tool running: it is the
+// confirmation phase — a tool approval, or a question (ask_question) that
+// tool_confirmation_pending does not cover. reviewing waits on an artifact
+// review, and error on a broken settings file. initializing spans onboarding
+// as well as startup, so it says nothing either way.
 func (input antigravityReport) status() string {
 	if input.Confirmation {
 		return "blocked"
@@ -444,9 +449,9 @@ func (input antigravityReport) status() string {
 	switch input.State {
 	case "idle":
 		return "idle"
-	case "working", "tool_use", "initializing":
+	case "working":
 		return "working"
-	case "reviewing", "authenticating", "error":
+	case "tool_use", "reviewing", "authenticating", "error":
 		return "blocked"
 	}
 	return ""

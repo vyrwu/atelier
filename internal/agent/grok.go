@@ -62,21 +62,22 @@ func prepareGrok(dir, slug string) error {
 	return installHooks(filepath.Join(dir, ".grok", "hooks", "atelier.json"), Grok, table, 0o600)
 }
 
-// GrokHookStatus interprets native payloads; nested agents must never settle
-// their parent's status. Unknown events leave the previous status alone.
+// GrokHookStatus interprets Grok's native payloads. A subagent's events
+// (subagentType) report work but never settle the parent's status or clear
+// blocked, as for Claude and Codex; its notifications count, since they fire
+// only while a prompt is actually on screen. Unknown events leave the previous
+// status alone.
 func GrokHookStatus(data []byte, prior string) string {
 	var h struct {
 		Event            string `json:"hook_event_name"`
 		GrokEvent        string `json:"hookEventName"`
 		Subagent         string `json:"subagentType"`
-		AgentID          string `json:"agent_id"`
 		Tool             string `json:"tool_name"`
 		GrokTool         string `json:"toolName"`
 		Notification     string `json:"notification_type"`
 		GrokNotification string `json:"notificationType"`
-		Status           string `json:"status"`
 	}
-	if json.Unmarshal(data, &h) != nil || h.Subagent != "" || h.AgentID != "" {
+	if json.Unmarshal(data, &h) != nil {
 		return ""
 	}
 	// Native event values are snake_case; the compatibility alias uses
@@ -90,34 +91,39 @@ func GrokHookStatus(data []byte, prior string) string {
 	if h.GrokNotification != "" {
 		h.Notification = h.GrokNotification
 	}
-	switch strings.ReplaceAll(strings.ToLower(h.Event), "_", "") {
-	case "sessionstart", "sessionend", "stopcancelled":
-		return "idle"
+	event := strings.ReplaceAll(strings.ToLower(h.Event), "_", "")
+	st := ""
+	switch event {
+	case "sessionstart", "sessionend", "stop", "stopcancelled":
+		st = "idle"
 	case "stopfailure":
-		return "blocked"
-	case "stop":
-		if h.Status == "error" {
-			return "blocked"
-		}
-		return "idle"
+		st = "blocked"
 	case "userpromptsubmit", "posttooluse":
-		return "working"
+		st = "working"
 	case "pretooluse":
-		if h.Tool == "ask_user" || h.Tool == "ask_user_question" || h.Tool == "AskUserQuestion" {
-			return "blocked"
+		// ask_user_question natively; AskQuestion on the daemon route.
+		st = "working"
+		if h.Tool == "ask_user_question" || h.Tool == "AskQuestion" {
+			st = "blocked"
 		}
-		return "working"
 	case "notification":
 		switch h.Notification {
-		case "permission_prompt", "agent_needs_input":
+		case "permission_prompt", "elicitation_dialog":
 			return "blocked"
 		case "idle_prompt":
+			if h.Subagent != "" {
+				return ""
+			}
 			// Grok sends this delayed reminder even after StopFailure. Keep
 			// the failure visible until the operator returns or starts a turn.
 			if prior != "blocked" {
 				return "idle"
 			}
 		}
+		return ""
 	}
-	return ""
+	if h.Subagent != "" && (st != "working" || prior == "blocked") {
+		return ""
+	}
+	return st
 }

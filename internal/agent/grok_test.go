@@ -88,17 +88,33 @@ func TestGrokHookStatus(t *testing.T) {
 		{`{"hookEventName":"stop_cancelled"}`, "idle"},
 		{`{"hook_event_name":"PreToolUse","tool_name":"ask_user_question"}`, "blocked"},
 		{`{"hookEventName":"UserPromptSubmit"}`, "working"},
-		{`{"hookEventName":"PreToolUse","toolName":"ask_user"}`, "blocked"},
+		{`{"hookEventName":"PreToolUse","toolName":"AskQuestion"}`, "blocked"},
 		{`{"hookEventName":"Notification","notificationType":"permission_prompt"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"elicitation_dialog"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"task_complete"}`, ""},
 		{`{"hookEventName":"Notification","notificationType":"idle_prompt"}`, "idle"},
 		{`{"hookEventName":"StopFailure"}`, "blocked"},
 		{`{"hookEventName":"StopCancelled"}`, "idle"},
 		{`{"hookEventName":"StopFailure","subagentType":"explore"}`, ""},
+		{`{"hookEventName":"stop","subagentType":"explore"}`, ""},
+		{`{"hookEventName":"notification","notificationType":"permission_prompt","subagentType":"explore"}`, "blocked"},
+		{`{"hookEventName":"notification","notificationType":"idle_prompt","subagentType":"explore"}`, ""},
 		{`{"hook_event_name":"unknown"}`, ""},
 		{`{broken`, ""},
 	} {
 		if got := GrokHookStatus([]byte(tc.data), ""); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.data, got, tc.want)
+		}
+	}
+}
+
+// A subagent's tool calls report work, but cannot clear a parent that waits on
+// you.
+func TestGrokSubagentNeverClearsBlocked(t *testing.T) {
+	tool := []byte(`{"hookEventName":"post_tool_use","subagentType":"explore"}`)
+	for prior, want := range map[string]string{"working": "working", "idle": "working", "blocked": ""} {
+		if got := GrokHookStatus(tool, prior); got != want {
+			t.Errorf("subagent tool after %s = %q, want %q", prior, got, want)
 		}
 	}
 }

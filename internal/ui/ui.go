@@ -632,16 +632,7 @@ func (m Model) switchTo(session string) (tea.Model, tea.Cmd) {
 		_ = agent.EnsureAgent(*ws)
 		_ = tmux.SetTitle(session, ws.Title) // keep the status line correct (survives revive)
 		_ = tmux.SetAgentName(session, agent.Of(ws.Agent).Label())
-		// Entering a blocked workspace acknowledges it: clear the attention so the
-		// badge is "used up" the moment you land (the agent re-flags via its next
-		// Notification if it still needs you).
-		if agent.Status(session, true) == core.StatusBlocked {
-			_ = agent.SetStatus(session, core.StatusIdle)
-		}
-		// Backfill the live status marker so the bar is right on landing, even for
-		// a session that hasn't fired a hook since this build (event-driven push).
-		_ = tmux.SetStatusMarker(session, agent.StatusMarker(agent.Status(session, true)))
-		agent.RefreshAttention()
+		agent.Acknowledge(session)
 	}
 	if tmux.SelectWindow(session, agent.Window) != nil {
 		_ = tmux.SelectFirstWindow(session) // fallback if the agent window isn't named
@@ -764,7 +755,7 @@ func setRetired(slug string, retired bool) error {
 		if w := s.Find(slug); w != nil {
 			found = true
 			if !retired {
-				if statusErr = agent.SetStatus(w.Session, core.StatusIdle); statusErr != nil {
+				if statusErr = agent.RecordStatus(w.Session, core.StatusIdle); statusErr != nil {
 					return
 				}
 			}
