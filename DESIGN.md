@@ -292,8 +292,8 @@ remain in force.
 
 **Subagent events never settle the main session.** Every agent's hooks read the
 event's payload: a subagent's tool calls — often in the background, after the
-turn has ended — may keep a working status fresh, but never take a space out
-of idle or blocked. **Status changes are serialised per space**, from reading
+turn has ended — report work, but never clear blocked, so a background agent
+cannot hide a question or prompt that waits on you. **Status changes are serialised per space**, from reading
 the prior status to pushing the marker and badge: hooks are concurrent
 processes, and a late push would otherwise leave the bar on a status the record
 no longer holds, with nothing to correct it.
@@ -319,7 +319,8 @@ asked only while a session's last report carried a signed-in account, since a si
 CLI waits on a sign-in URL, and a failed fetch waits 15 minutes before it is
 tried again. Readings are shown without a
 staleness mark; a window that cannot be read renders unknown. A pending tool
-confirmation marks the space blocked.
+confirmation or question (its `tool_use` phase) or artifact review marks the
+space blocked.
 
 ### 4.3 Interfaces
 

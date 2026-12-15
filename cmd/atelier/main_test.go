@@ -215,7 +215,7 @@ func TestRefreshBindingsMigratesGuidesOnUpgrade(t *testing.T) {
 
 // The hook command is wired into the user's GLOBAL Claude settings, so it runs
 // for their own non-atelier sessions too. Without $ATELIER_SESSION it must do
-// nothing at all — not read stdin, and not write a status file.
+// nothing at all: no status file under an empty name.
 func TestHookIsGuarded(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)

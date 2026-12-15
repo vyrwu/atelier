@@ -216,6 +216,12 @@ func SetStatus(session string, st core.AgentStatus) error {
 	return Report(session, func(core.AgentStatus) core.AgentStatus { return st })
 }
 
+// RecordStatus records st without showing it, for a space whose session is not
+// running: there is no marker to push, and entering the space pushes one.
+func RecordStatus(session string, st core.AgentStatus) error {
+	return report(session, func(core.AgentStatus) core.AgentStatus { return st }, func(_, _ core.AgentStatus) {})
+}
+
 // Acknowledge is entering session: a blocked status becomes idle, so the badge
 // stops counting a space you have come to see until its agent asks again. The
 // marker is pushed either way, so the bar is right on landing.
@@ -246,12 +252,14 @@ func report(session string, next func(prior core.AgentStatus) core.AgentStatus, 
 	if !core.ValidSpaceName(session) {
 		return fmt.Errorf("invalid session name %q", session)
 	}
-	path := statusFile(session)
-	unlock, err := core.LockFile(path)
+	// The lock is its own file: gc removes status files, and must never unlink
+	// a lock another opener may hold.
+	unlock, err := core.LockFile(filepath.Join(core.CacheDir(), "locks", "status-"+session+".lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	path := statusFile(session)
 	recorded, at := readStatus(session)
 	prior := recorded
 	if stale(recorded, at) {
@@ -262,6 +270,9 @@ func report(session string, next func(prior core.AgentStatus) core.AgentStatus, 
 		st = prior
 	}
 	if st != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
 		body := fmt.Sprintf("%s\n%d\n", st, time.Now().Unix())
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			return err
@@ -381,8 +392,13 @@ func BlockedCount(liveSessions []string) int {
 // RefreshAttention recomputes the blocked-workspace count and pushes it into the
 // status line's @atelier_attention option, then forces a redraw — so the badge
 // is event-driven (no polling) and updates the instant a workspace blocks or
-// clears. Called from every status change and session mutation.
+// clears. Called from every status change and session mutation. Recounts take
+// turns: without that, one counting before another space's change lands could
+// set its stale count after the other's, and the badge would miss that space.
 func RefreshAttention() {
+	if unlock, err := core.LockFile(filepath.Join(core.CacheDir(), "locks", "attention.lock")); err == nil {
+		defer unlock()
+	}
 	marker := ""
 	if n := BlockedCount(tmux.ListSessions()); n > 0 {
 		marker = fmt.Sprintf("#[fg=colour173,bold]● %d#[nobold,fg=colour252]", n)

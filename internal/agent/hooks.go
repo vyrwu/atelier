@@ -240,8 +240,8 @@ const needsYou = "permission_prompt|worker_permission_prompt|elicitation_dialog|
 //   - PreToolUse / PostToolUse         → working (a tool is in flight; also keeps
 //     the status timestamp fresh through a long turn so it isn't decayed to idle)
 //   - SessionStart                     → idle    (Claude is at its prompt — it
-//     fires on startup, and also on --continue, /clear and compaction, none of
-//     which is work under way; the first prompt or tool flips it to working)
+//     fires on startup, and also on --continue, /clear and compaction; after
+//     a compaction mid-turn, the next tool flips it back to working)
 //   - Notification, when Claude needs you → blocked
 //   - Stop                             → idle    (the turn finished)
 //   - StopFailure                      → blocked (an API error ended the turn —
@@ -452,32 +452,30 @@ func HookStatus(k Kind, arg string, payload []byte, prior core.AgentStatus) core
 }
 
 // nativeHookStatus refines the status a Claude or Codex event maps to by its
-// payload. A subagent's events (agent_id; the session is its parent's) run
-// beside the conversation — in the background, often after its turn has ended —
-// so they only keep a working status fresh: a background agent's tool call used
-// to clear a pending prompt's badge, or show a space waiting on you as working.
-// A subagent that needs you reaches the main session (Claude's Notification
-// carries no agent_id; Codex rejects a subagent's question). A question
+// payload. A subagent's events (agent_id; the session is its parent's) report
+// work, but never clear blocked: a background agent's tool call used to wipe
+// the badge of a question or prompt still waiting on you. Its other events say
+// nothing about the conversation (a Codex subagent's question is rejected), and
+// one that needs you reaches the main session (Claude's Notification carries no
+// agent_id). The cost: a subagent's prompt, once answered, stays blocked until
+// the conversation moves on or you enter the space. A question
 // (AskUserQuestion) blocks at once, not after the permission notification's
-// delay. Compaction restarts the session mid-turn: not a return to the prompt.
+// delay.
 func nativeHookStatus(st core.AgentStatus, payload []byte, prior core.AgentStatus) core.AgentStatus {
 	var h struct {
 		Event   string `json:"hook_event_name"`
 		AgentID string `json:"agent_id"`
 		Tool    string `json:"tool_name"`
-		Source  string `json:"source"`
 	}
 	_ = json.Unmarshal(payload, &h) // no payload: the event's own status
 	switch {
 	case h.AgentID != "":
-		if st == core.StatusWorking && prior == core.StatusWorking {
+		if st == core.StatusWorking && prior != core.StatusBlocked {
 			return st
 		}
 		return ""
 	case h.Event == "PreToolUse" && h.Tool == "AskUserQuestion":
 		return core.StatusBlocked
-	case h.Event == "SessionStart" && h.Source == "compact":
-		return ""
 	}
 	return st
 }

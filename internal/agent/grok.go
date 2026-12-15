@@ -63,9 +63,10 @@ func prepareGrok(dir, slug string) error {
 }
 
 // GrokHookStatus interprets Grok's native payloads. A subagent's events
-// (subagentType) never settle the parent's status: they only keep working
-// fresh, except its notifications, which fire only while a prompt is actually
-// on screen. Unknown events leave the previous status alone.
+// (subagentType) report work but never settle the parent's status or clear
+// blocked, as for Claude and Codex; its notifications count, since they fire
+// only while a prompt is actually on screen. Unknown events leave the previous
+// status alone.
 func GrokHookStatus(data []byte, prior string) string {
 	var h struct {
 		Event            string `json:"hook_event_name"`
@@ -118,7 +119,7 @@ func GrokHookStatus(data []byte, prior string) string {
 		}
 		return ""
 	}
-	if h.Subagent != "" && (st != "working" || prior != "working") {
+	if h.Subagent != "" && (st != "working" || prior == "blocked") {
 		return ""
 	}
 	return st

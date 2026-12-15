@@ -170,13 +170,16 @@ workflow is CONTRIBUTING.md — keep all three in step with the code.
 - Agent status is event-driven: the per-session marker (`@atelier_status`) and the
   attention badge (`@atelier_attention`) are pushed by the agents' hooks (Codex's
   run only once the user trusts them). Every status write goes through
-  `agent.Report`, which holds the status file's lock from reading the prior
-  status to the push and judges a change by the recorded status, not the
-  decayed one. Hooks read the event's payload (`agent.HookStatus`): Claude and
-  Codex subagent events (`agent_id`) only keep working fresh, `AskUserQuestion`
-  blocks at once, compaction's `SessionStart` is ignored, and Codex's
-  `Interrupt` is idle. Claude's matcher includes `worker_permission_prompt`.
-  The poll job settles the drawn space's stale working to idle. Entering
+  `agent.Report`, which holds the space's status lock (`locks/status-<slug>`)
+  from reading the prior status to the push, and judges a change by the
+  recorded status, not the decayed one; restore records without pushing. Badge
+  recounts take turns under their own lock. Hooks read the event's payload
+  (`agent.HookStatus`): subagent events (Claude/Codex `agent_id`, Grok
+  `subagentType`) report work but never clear blocked, `AskUserQuestion`
+  blocks at once, and Codex's `Interrupt` is idle. Claude's matcher includes
+  `worker_permission_prompt`; Antigravity's `tool_use` phase (a confirmation
+  or question) is blocked. The poll job settles the drawn space's stale
+  working to idle. Entering
   a blocked space sets it idle, so the badge clears until the agent asks again.
   The hooks never refresh PRs. PR status
   is kept by tmux's status job `atelier poll '#{session_name}'` (status-interval

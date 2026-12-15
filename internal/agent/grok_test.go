@@ -96,7 +96,7 @@ func TestGrokHookStatus(t *testing.T) {
 		{`{"hookEventName":"StopFailure"}`, "blocked"},
 		{`{"hookEventName":"StopCancelled"}`, "idle"},
 		{`{"hookEventName":"StopFailure","subagentType":"explore"}`, ""},
-		{`{"hookEventName":"post_tool_use","subagentType":"explore"}`, ""},
+		{`{"hookEventName":"stop","subagentType":"explore"}`, ""},
 		{`{"hookEventName":"notification","notificationType":"permission_prompt","subagentType":"explore"}`, "blocked"},
 		{`{"hook_event_name":"unknown"}`, ""},
 		{`{broken`, ""},
@@ -107,11 +107,11 @@ func TestGrokHookStatus(t *testing.T) {
 	}
 }
 
-// A subagent keeps a working parent fresh, but its tool calls cannot bring a
-// finished or blocked one back to working.
-func TestGrokSubagentOnlyKeepsWorkingFresh(t *testing.T) {
+// A subagent's tool calls report work, but cannot clear a parent that waits on
+// you.
+func TestGrokSubagentNeverClearsBlocked(t *testing.T) {
 	tool := []byte(`{"hookEventName":"post_tool_use","subagentType":"explore"}`)
-	for prior, want := range map[string]string{"working": "working", "idle": "", "blocked": ""} {
+	for prior, want := range map[string]string{"working": "working", "idle": "working", "blocked": ""} {
 		if got := GrokHookStatus(tool, prior); got != want {
 			t.Errorf("subagent tool after %s = %q, want %q", prior, got, want)
 		}

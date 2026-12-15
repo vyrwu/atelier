@@ -55,10 +55,10 @@ func TestNotificationMatchesOnlyWhatNeedsYou(t *testing.T) {
 	}
 }
 
-// What a Claude or Codex event reports depends on who sent it. A subagent's events —
-// in the background, often after the turn has ended — keep working fresh and
-// raise blocked, but cannot take a space out of idle or blocked: they used to
-// clear a pending prompt's badge and show a space waiting on you as working.
+// What a Claude or Codex event reports depends on who sent it. A subagent's
+// events — in the background, often after the turn has ended — report work but
+// never clear blocked: they used to wipe the badge of a question or prompt that
+// was still waiting on you.
 func TestNativeHookStatus(t *testing.T) {
 	const (
 		w, i, b = core.StatusWorking, core.StatusIdle, core.StatusBlocked
@@ -75,13 +75,12 @@ func TestNativeHookStatus(t *testing.T) {
 		{"main stop", "idle", `{"hook_event_name":"Stop"}`, w, i},
 		{"no payload", "working", ``, i, w},
 		{"subagent keeps working fresh", "working", sub, w, w},
-		{"subagent after the turn", "working", sub, i, ""},
+		{"background work after the turn", "working", sub, i, w},
 		{"subagent beside a prompt", "working", sub, b, ""},
-		{"subagent before any report", "working", sub, "", ""},
+		{"subagent before any report", "working", sub, "", w},
 		{"notification", "blocked", `{"hook_event_name":"Notification","notification_type":"worker_permission_prompt"}`, w, b},
 		{"question", "working", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}`, w, b},
 		{"answered", "working", `{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion"}`, b, w},
-		{"compaction", "idle", `{"hook_event_name":"SessionStart","source":"compact"}`, w, ""},
 		{"resume", "idle", `{"hook_event_name":"SessionStart","source":"resume"}`, w, i},
 		{"unknown status", "busy", ``, i, ""},
 	}
@@ -95,8 +94,13 @@ func TestNativeHookStatus(t *testing.T) {
 	// A Codex subagent's question is rejected (no PostToolUse follows): it must
 	// not leave the space blocked.
 	q := []byte(`{"hook_event_name":"PreToolUse","tool_name":"request_user_input","agent_id":"t2"}`)
-	if got := HookStatus(Codex, "blocked", q, core.StatusIdle); got != "" {
+	if got := HookStatus(Codex, "blocked", q, core.StatusWorking); got != "" {
 		t.Errorf("codex subagent question = %q, want none", got)
+	}
+	// Nor may a subagent settle the conversation.
+	stop := []byte(`{"hook_event_name":"SessionStart","agent_id":"t2"}`)
+	if got := HookStatus(Codex, "idle", stop, core.StatusWorking); got != "" {
+		t.Errorf("codex subagent idle = %q, want none", got)
 	}
 }
 

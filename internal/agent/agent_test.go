@@ -157,6 +157,13 @@ func TestReportJudgesChangeByTheRecordedStatus(t *testing.T) {
 		t.Errorf("settled status = %q, want idle", st)
 	}
 
+	// A space that has never reported keeps no status file for a no-op, so
+	// it does not count as touched (LastEvent).
+	reportLogged(t, "silent", to(""))
+	if !LastEvent("silent").IsZero() {
+		t.Error("a no-op report created a status file")
+	}
+
 	// Nothing to record: nothing written, the same status shown.
 	writeStatus(t, "quiet", fmt.Sprintf("blocked\n%d\n", old))
 	if p := reportLogged(t, "quiet", to("")); p != (pushed{core.StatusBlocked, core.StatusBlocked}) {

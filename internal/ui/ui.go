@@ -755,7 +755,7 @@ func setRetired(slug string, retired bool) error {
 		if w := s.Find(slug); w != nil {
 			found = true
 			if !retired {
-				if statusErr = agent.SetStatus(w.Session, core.StatusIdle); statusErr != nil {
+				if statusErr = agent.RecordStatus(w.Session, core.StatusIdle); statusErr != nil {
 					return
 				}
 			}
